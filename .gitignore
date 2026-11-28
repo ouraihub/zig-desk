@@ -1,0 +1,6 @@
+.zig-cache/
+zig-out/
+zig-pkg/
+/dist/
+/data-zig/
+__pycache__/
