@@ -22,7 +22,7 @@ test "native search and image continuation use saved models, commit media, and r
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var listener = try address.listen(io, .{});
     defer listener.deinit(io);
-    const url = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}/v1", .{listener.socket.address.getPort()});
+    const url = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}", .{listener.socket.address.getPort()});
     defer a.free(url);
     const cat = data.models();
     const provider = "preset-qiniu";

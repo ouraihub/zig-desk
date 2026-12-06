@@ -412,6 +412,7 @@ test "route settings modal edits protocol and deletes a saved route" {
     t.settle(0.5);
     try click(&t, "OpenAI Responses", .button);
     try testing.expectEqual(.openai_responses, launcher.models.draft.?.protocol);
+    try testing.expect(t.hasText("GET https://api.qnaigc.com/v1/models"));
     try click(&t, "取消", .button);
     try testing.expectEqual((try elementFor(&t, "线路设置", .button)).id, t.ctx.focus);
     try testing.expect(t.hasText("API 地址"));

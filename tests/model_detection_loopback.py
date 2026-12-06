@@ -50,7 +50,7 @@ def seal_fixture(key):
 
 
 def exercise(exe, parent, server, name, protocol, keys, responses, terminal,
-             expected_requests=None, suffix=''):
+             expected_requests=None, suffix='', base_path='/fixture'):
     data = parent / name
     env = dict(os.environ, ZIG_DESK_DATA_DIR=str(data))
     server.responses = responses
@@ -66,7 +66,7 @@ def exercise(exe, parent, server, name, protocol, keys, responses, terminal,
     run('', 'seed.png')
     with contextlib.closing(sqlite3.connect(data / 'providers.db')) as db, db:
         db.execute('UPDATE endpoints SET base_url=?,protocol=? WHERE id=?',
-                   (f'http://localhost:{server.server_port}/fixture', protocol, 'preset-qiniu-main'))
+                   (f'http://localhost:{server.server_port}{base_path}', protocol, 'preset-qiniu-main'))
         db.execute("INSERT INTO models VALUES ('preset-qiniu-main','manual-fixture',0,1,'{}')")
         db.executemany("INSERT INTO endpoint_keys VALUES (?,?,?,NULL,'********',1,?)", [
             ('fixture-' + str(index), 'preset-qiniu-main', index, seal_fixture(key))
@@ -102,6 +102,9 @@ def main(exe):
                          ('completed', None))
             exercise(exe, parent, server, 'no-rotation', 'openai_responses',
                      ['synth-first-key', 'synth-second-key'], {first: (500, b'')}, ('failed', 'http_status'))
+            root = ('/v1/models', 'Bearer synth-first-key', None, None)
+            exercise(exe, parent, server, 'root-responses', 'openai_responses',
+                     ['synth-first-key'], {root: (200, page)}, ('completed', None), base_path='')
             anth = ('/fixture/v1/models', None, 'synth-anth-key', '2023-06-01')
             after = ('/fixture/v1/models?after_id=one%26two', *anth[1:])
             p = b'{"data":[{"id":"one"}],"has_more":true,"last_id":"one&two"}'

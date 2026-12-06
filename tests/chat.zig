@@ -115,7 +115,7 @@ test "native conversation displays live text, saves independently from the netwo
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var listener = try address.listen(io, .{});
     defer listener.deinit(io);
-    const endpoint = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}/v1", .{listener.socket.address.getPort()});
+    const endpoint = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}/", .{listener.socket.address.getPort()});
     defer a.free(endpoint);
     var proceed = std.atomic.Value(bool).init(false);
     var hits = std.atomic.Value(u32).init(0);

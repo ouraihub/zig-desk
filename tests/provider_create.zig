@@ -244,7 +244,7 @@ test "preset creation keeps the draft and saves a separate route" {
     try click(&t, "更多设置", .button);
     try click(&t, "从预设创建（可选）", .button);
     try click(&t, "七牛云", .button);
-    try testing.expect(t.hasText("GET https://api.qnaigc.com/models"));
+    try testing.expect(t.hasText("GET https://api.qnaigc.com/v1/models"));
     try click(&t, "从预设创建（可选）", .button);
     try click(&t, "Fenno", .button);
     try testing.expect(t.hasText("GET https://api.fenno.ai/v1/models"));
