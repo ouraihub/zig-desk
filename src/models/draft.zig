@@ -91,10 +91,10 @@ pub const Draft = struct {
                 focused.marked = null;
             }
         }
-        if (c.edits.getPtr(d.secret.last_id)) |state| {
-            // The pinned widget masks display and accessibility but records undo by default.
-            std.crypto.secureZero(u8, std.mem.asBytes(&state.undo));
-        }
+        if (c.edits.getPtr(d.secret.last_id)) |state|
+            for (&state.undo.snaps) |snapshot|
+                std.crypto.secureZero(u8, snapshot.bytes);
+
         const storage = d.secret.buf.allocatedSlice();
         std.crypto.secureZero(u8, storage[d.secret.text().len..]);
         return if (too_long) .{ .focused = result.focused } else result;

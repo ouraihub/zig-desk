@@ -1,12 +1,16 @@
 # Zig Desk
 
+开始开发前请先阅读 [`AGENTS.md`](AGENTS.md)；其中说明 Windows shell 选择、本地 zig-kit 同步和打包命令。
+
+
 ## Windows 打包
 
-安装 Zig 0.17.1，保持 `zig-kit` 与本项目位于同一父目录。首次构建前，从本项目根目录准备传输依赖。
+安装 Zig 0.17.1。运行打包脚本前，它会确保同级 `../zig-kit` checkout 存在并更新干净的 `main` 工作树；首次运行前需要能访问 GitHub。
+
 
 ```bat
-powershell -NoProfile -File ..\zig-kit\scripts\build-curl.ps1
 scripts\build-app.bat
+
 ```
 
 脚本运行 ReleaseSafe 测试和离屏冒烟，将 `zig-desk.exe`、`zig-desk-platform-probe.exe` 和许可证安装到 `dist\`。
@@ -17,4 +21,4 @@ scripts\build-app.bat
 | `none` | 保留缓存和中间产物 |
 | `full` | 额外清理已知的中间 EXE 和 PDB |
 
-`dist\` 中的用户数据、验收截图和 zig-kit 的传输依赖均保留。清理可单独运行 `scripts\clean.bat [none|light|full]`，默认 `full`。CI 可设置 `CI=true` 关闭暂停，或通过 `ZIG_EXE` 指定 Zig 的绝对路径。
+zig-kit 的 `.zig-cache\curl` 原生依赖缓存不会被 zig-desk 的清理脚本删除。清理可单独运行 `scripts\clean.bat [none|light|full]`，默认 `full`。CI 可设置 `CI=true` 关闭暂停，或通过 `ZIG_EXE` 指定 Zig 的绝对路径。

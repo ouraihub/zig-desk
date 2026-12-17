@@ -57,3 +57,5 @@ popd
 echo ERROR: Cleanup stopped. Check the path, permissions, and any running builds or executables. 1>&2
 if /i not "%CI%"=="true" pause
 exit /b 1
+
+    echo Removing zig-desk .zig-cache...

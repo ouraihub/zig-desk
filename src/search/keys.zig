@@ -471,7 +471,8 @@ fn password(c: *ui.Context, s: *State, r: Roles, editing: bool) ?ui.TextFieldRes
         }
     }
     if (c.edits.getPtr(buffer.last_id)) |entry|
-        std.crypto.secureZero(u8, std.mem.asBytes(&entry.undo));
+        for (&entry.undo.snaps) |snapshot|
+            std.crypto.secureZero(u8, snapshot.bytes);
     std.crypto.secureZero(u8, buffer.buf.allocatedSlice()[buffer.text().len..]);
     return if (too_long) .{ .focused = result.focused } else result;
 }

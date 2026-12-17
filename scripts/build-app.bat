@@ -117,3 +117,46 @@ if not defined phase set "phase=prerequisite checks"
 echo ERROR: Packaging failed during %phase%. Intermediate files were kept. 1>&2
 if /i not "%CI%"=="true" pause
 exit /b 1
+set "zig_kit_dir=%CD%\..\zig-kit"
+where.exe git.exe >nul 2>nul || goto no_git
+if not exist "%zig_kit_dir%\build.zig" (
+    set "zig_kit_parent=%CD%\.."
+    if not exist "%zig_kit_parent%\" mkdir "%zig_kit_parent%\" || goto no_kit
+    echo Cloning zig-kit from GitHub main...
+    git.exe clone --filter=blob:none --branch main --single-branch https://github.com/ouraihub/zig-kit.git "%zig_kit_dir%" || goto no_kit
+) else (
+    pushd "%zig_kit_dir%" || goto no_kit
+    for /f "delims=" %%S in ('git.exe status --porcelain') do (popd & goto zig_kit_local)
+    echo Updating zig-kit from GitHub main...
+    git.exe pull --ff-only origin main || (popd & goto no_kit)
+    popd
+)
+goto zig_kit_ready
+:zig_kit_local
+echo zig-kit has local changes; using the existing checkout without pulling.
+:zig_kit_ready
+if not exist "%zig_kit_dir%\build.zig" goto no_kit
+
+set "curl_cache=%zig_kit_dir%\.zig-cache\curl"
+pushd "%zig_kit_dir%" || goto no_kit
+for %%I in (".zig-cache\curl") do set "curl_cache_absolute=%%~fI"
+popd
+set "ZIG_KIT_CURL_CACHE=%curl_cache_absolute%"
+if not exist "%curl_cache%\curl-8.23.0\include\curl\curl.h" goto build_transport
+if not exist "%curl_cache%\build-cares-1.34.9\lib\libcurl.a" goto build_transport
+if not exist "%curl_cache%\c-ares-1.34.9-install\lib\libcares.a" goto build_transport
+goto transport_ready
+:build_transport
+echo curl dependencies are missing; building them with BAT...
+call %zig_kit_dir%\scripts\build-curl.bat "%curl_cache%" || goto no_transport
+if not exist "%curl_cache%\curl-8.23.0\include\curl\curl.h" goto no_transport
+if not exist "%curl_cache%\build-cares-1.34.9\lib\libcurl.a" goto no_transport
+:transport_ready
+"%zig_path%" build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseSafe --prefix "%stage%" test install --summary all || goto fail_root
+:no_git
+echo ERROR: git.exe is required to fetch the pinned zig-kit checkout. 1>&2
+goto fail_root
+:no_kit
+echo ERROR: Could not fetch the pinned zig-kit repository. Check GitHub access and the local sibling path. 1>&2
+goto fail_root
+echo ERROR: curl dependencies are unavailable. Run "%zig_kit_dir%\scripts\build-curl.bat" directly for diagnostics. 1>&2
