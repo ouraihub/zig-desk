@@ -210,6 +210,7 @@ fn setFollow(p: *Appearance, system_dark: bool) void {
             .minimal_light, .minimal_dark => .{ .minimal_light, .minimal_dark },
             .high_contrast_light, .high_contrast_dark => .{ .high_contrast_light, .high_contrast_dark },
             .warm_light, .warm_dark => .{ .warm_light, .warm_dark },
+            else => unreachable,
         };
         p.system_light = pair[0];
         p.system_dark = pair[1];

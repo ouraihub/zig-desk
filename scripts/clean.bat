@@ -58,4 +58,6 @@ echo ERROR: Cleanup stopped. Check the path, permissions, and any running builds
 if /i not "%CI%"=="true" pause
 exit /b 1
 
+call :check_directory ".zig-cache" || goto fail_root
+if exist ".zig-cache\" (
     echo Removing zig-desk .zig-cache...
