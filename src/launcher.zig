@@ -47,7 +47,7 @@ pub const Launcher = struct {
         save: *const fn (*anyopaque, design.theme.Appearance) bool,
     };
 
-    const WindowAction = enum { minimize, maximize };
+    const WindowAction = enum { minimize, maximize, style };
 
     pub fn nativeView(l: *Launcher) ui.View {
         return .init(l, view);
@@ -156,7 +156,8 @@ pub const Launcher = struct {
     }
 
     fn view(l: *Launcher, c: *ui.Context) void {
-        const roles = l.appearance.roles(design.native.isDark());
+        const system_dark = design.native.isDark();
+        const roles = l.appearance.roles(system_dark);
         c.setZoom(l.appearance.density.zoom());
         c.theme_chosen = roles.native();
         c.theme = roles.native();
@@ -203,7 +204,7 @@ pub const Launcher = struct {
                 narrow,
                 l.appearance_save != null,
                 l.appearance_failed != null and l.appearance_pending == null,
-                design.native.isDark(),
+                system_dark,
                 &l.models,
                 &l.search_settings,
                 if (l.model_host) |host| host.allocator else null,
@@ -213,10 +214,11 @@ pub const Launcher = struct {
                 l.appearance_failed = null;
                 c.changed = true;
             } else if (action == .retry or !std.meta.eql(previous, selected)) {
-                l.requestAppearance(selected);
+                if (l.appearance_save == null) l.appearance = selected else l.requestAppearance(selected);
             }
             switch (action) {
                 .leave => l.settings = false,
+                .style => l.postWindowAction(.style),
                 .models => |intent| l.requestModelAction(intent),
                 .search => |intent| l.requestSearchAction(intent),
                 else => {},
@@ -247,9 +249,9 @@ pub const Launcher = struct {
             defer ui.end(c);
             if (l.window_action_failed)
                 ui.text(c, "窗口操作失败，请重试。", .{ .color = roles.danger });
-            if (l.tabs[l.active] != .launchpad)
-                return design.pageHeading(c, roles, l.tabs[l.active].title(), "应用业务尚未接入。");
-            l.tiles(c, roles, width);
+            const page = l.tabs[l.active];
+            if (page == .launchpad) return l.tiles(c, roles, width);
+            page.content(c, l.appearance, roles, width - 2 * tokens.space.lg, system_dark);
         }
     }
 
@@ -306,6 +308,8 @@ pub const Launcher = struct {
         ui.key(c, @tagName(page));
         const row = ui.div(c).row().itemsCenter();
         defer row.end();
+        if (l.appearance.reading.animation == .fade and !c.reduced_motion and !c.reduce_motion)
+            _ = row.opacity(c.animate(row.id(), 1, if (l.active == i) 1 else 0.78, 14));
         if (control(c, roles, .{
             .label = page.title(),
             .text = page.title(),
@@ -448,10 +452,6 @@ pub const Launcher = struct {
     }
 
     fn requestAppearance(l: *Launcher, selected: design.theme.Appearance) void {
-        if (l.appearance_save == null) {
-            l.appearance = selected;
-            return;
-        }
         const already_queued = l.appearance_pending != null;
         l.appearance_pending = selected;
         if (!already_queued and !design.native.App.onMain(l, persistAppearance)) {
@@ -464,14 +464,10 @@ pub const Launcher = struct {
         const l: *Launcher = @ptrCast(@alignCast(ctx orelse return));
         const selected = l.appearance_pending orelse return;
         l.appearance_pending = null;
-        if (l.appearance_save) |sink| {
-            if (sink.save(sink.context, selected)) {
-                l.appearance = selected;
-                l.appearance_failed = null;
-            } else {
-                l.appearance_failed = selected;
-            }
-        }
+        const sink = l.appearance_save orelse return;
+        const saved = sink.save(sink.context, selected);
+        if (saved) l.appearance = selected;
+        l.appearance_failed = if (saved) null else selected;
         if (l.window) |window| if (window.surface) |surface| surface.requestFrame();
     }
 
@@ -480,6 +476,7 @@ pub const Launcher = struct {
         l.pending = action;
         l.window_action_failed = !design.native.App.onMain(l, dispatchWindowAction);
         if (l.window_action_failed) l.pending = null;
+        if (l.window_action_failed and action == .style) l.settings_panel.css.queueFailed();
     }
 
     fn dispatchWindowAction(ctx: ?*anyopaque) callconv(.c) void {
@@ -487,9 +484,11 @@ pub const Launcher = struct {
         const action = l.pending orelse return;
         l.pending = null;
         const window = l.window orelse return;
+        defer if (window.surface) |surface| surface.requestFrame();
         switch (action) {
             .minimize => window.minimize(),
             .maximize => window.zoom(),
+            .style => if (l.model_host) |host| l.settings_panel.css.run(host.data.root, host.data.io),
         }
     }
 };

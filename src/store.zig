@@ -132,8 +132,10 @@ pub const Data = struct {
         return .{ .db = &data.provider_db, .io = data.io };
     }
 
+    const appearance_capacity = 2048;
+
     fn readAppearance(database: support.sqlite.Database) !design.theme.Appearance {
-        var buf: [512]u8 = undefined;
+        var buf: [appearance_capacity]u8 = undefined;
         const json = try database.readText(
             "SELECT CASE WHEN schema=1 THEN value_json END FROM prefs WHERE key='appearance'",
             &buf,
@@ -145,21 +147,15 @@ pub const Data = struct {
             .{},
         ) catch return error.InvalidAppearance;
         defer parsed.deinit();
+        if (!parsed.value.valid()) return error.InvalidAppearance;
         return parsed.value;
     }
 
     pub fn saveAppearance(data: *Data, appearance: design.theme.Appearance) !void {
-        var buf: [512]u8 = undefined;
+        if (!appearance.valid()) return error.InvalidAppearance;
+        var buf: [appearance_capacity]u8 = undefined;
         var writer: std.Io.Writer = .fixed(&buf);
-        try std.json.Stringify.value(.{
-            .preset = @tagName(appearance.preset),
-            .follow_system = appearance.follow_system,
-            .system_light = @tagName(appearance.system_light),
-            .system_dark = @tagName(appearance.system_dark),
-            .density = @tagName(appearance.density),
-            .accent = appearance.accent,
-            .locale = @import("zig_kit_design").locale.tag(appearance.locale),
-        }, .{}, &writer);
+        try std.json.Stringify.value(appearance, .{}, &writer);
         try writer.writeByte(0);
         const encoded = writer.buffered();
         const json: [:0]const u8 = buf[0 .. encoded.len - 1 :0];

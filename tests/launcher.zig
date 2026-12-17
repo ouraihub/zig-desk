@@ -109,35 +109,30 @@ test "settings appearance controls preview follow-system, density and accent" {
     t.ctx.reduce_motion = true;
     try click(&t, "设置", .button);
     try click(&t, "外观", .button);
-    const first = try action(&t, "深色", .button);
-    const sixth = try action(&t, "高对比度浅色", .button);
-    const seventh = try action(&t, "暖纸深色", .button);
-    try testing.expectEqual(first.y, sixth.y);
-    try testing.expect(seventh.y > first.y and seventh.x == first.x);
-    try click(&t, "跟随系统", .switch_toggle);
+    const first = try action(&t, "Yoru 宣纸", .button);
+    const seventh = try action(&t, "Yoru 素笺", .button);
+    const dark = try action(&t, "Yoru 墨夜", .button);
+    try testing.expectEqual(first.y, seventh.y);
+    try testing.expect(dark.y > first.y and dark.x == first.x);
+    try click(&t, "跟随系统", .radio_button);
     try testing.expect(launcher.appearance.follow_system);
     const system_dark = design.native.isDark();
     const expected = launcher.appearance.roles(system_dark).workspace_bg;
     try testing.expectEqual(expected, t.ctx.theme.background);
-    try click(&t, "暖纸深色", .button);
-    try testing.expectEqual(design.theme.Preset.warm_dark, launcher.appearance.system_dark);
+    try click(&t, "Yoru 暮山", .button);
+    try testing.expectEqual(design.theme.Preset.yoru_dusk, launcher.appearance.system_dark);
     try testing.expectEqual(design.theme.Preset.light, launcher.appearance.system_light);
-    try click(&t, "暖纸浅色", .button);
-    try testing.expectEqual(
-        if (system_dark) design.theme.Preset.warm_dark else .warm_light,
-        launcher.appearance.activePreset(system_dark),
-    );
-    try testing.expectEqual(
-        if (system_dark) design.theme.Preset.warm_light else .warm_dark,
-        launcher.appearance.activePreset(!system_dark),
-    );
+    try click(&t, "Yoru 丁香", .button);
+    const active: design.theme.Preset = if (system_dark) .yoru_dusk else .yoru_lilac;
+    try testing.expectEqual(active, launcher.appearance.activePreset(system_dark));
+    try testing.expectEqual(if (system_dark) design.theme.Preset.yoru_lilac else .yoru_dusk, launcher.appearance.activePreset(!system_dark));
     try testing.expect(!std.meta.eql(expected, t.ctx.theme.background));
-    try click(&t, "跟随系统", .switch_toggle);
+    try testing.expectEqual(system_dark, (try elementFor(&t, "Yoru 暮山", .button)).selected);
+    try testing.expectEqual(!system_dark, (try elementFor(&t, "Yoru 丁香", .button)).selected);
+    try click(&t, if (system_dark) "深色主题" else "浅色主题", .radio_button);
     try testing.expect(!launcher.appearance.follow_system);
-    try testing.expectEqual(
-        if (system_dark) design.theme.Preset.warm_dark else .warm_light,
-        launcher.appearance.preset,
-    );
+    try testing.expectEqual(active, launcher.appearance.preset);
+    t.scroll(500, 600, -10000);
     try click(&t, "紧凑", .button);
     try testing.expectEqual(design.theme.Density.compact, launcher.appearance.density);
     try click(&t, "朱红", .button);
@@ -160,10 +155,10 @@ test "appearance wraps and scrolls to density at narrow widths" {
         defer t.deinit();
         try click(&t, "设置", .button);
         try click(&t, "外观", .button);
-        const first = try action(&t, "深色", .button);
-        const second = try action(&t, "浅色", .button);
+        const first = try action(&t, "Yoru 宣纸", .button);
+        const second = try action(&t, "Yoru 素雪", .button);
         try testing.expect(first.x + first.w <= second.x and second.x + second.w <= width);
-        t.scroll(width - 30, 460, -1000);
+        t.scroll(width - 30, 460, -10000);
         try click(&t, "紧凑", .button);
         try testing.expectEqual(design.theme.Density.compact, launcher.appearance.density);
     }

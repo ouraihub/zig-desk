@@ -56,6 +56,9 @@ test "appearance persists across reopen and concurrent ownership is refused" {
             .density = .compact,
             .accent = 0x3867d6,
             .locale = .en_us,
+            .code_theme = .dracula,
+            .reading = .{ .size = 19, .tabs = .side, .numbering = true },
+            .styles = .{ .accent = 0xb4532a, .heading_spacing = 2 },
         };
         try Data.saveAppearance(&data, appearance);
         try testing.expectError(error.WouldBlock, Data.openPath(
@@ -78,7 +81,17 @@ test "appearance persists across reopen and concurrent ownership is refused" {
     const original = reopened.appearance;
     try testing.expectError(error.WriteFailed, reopened.saveAppearance(.{}));
     try testing.expectEqual(original, reopened.appearance);
-    var saved: [512]u8 = undefined;
+    try testing.expectEqual(.dracula, original.code_theme);
+    try testing.expectEqual(.side, original.reading.tabs);
+    try testing.expect(original.reading.numbering);
+    try testing.expectEqual(19, original.reading.size);
+    try testing.expectEqual(2, original.styles.heading_spacing);
+    try testing.expectEqual(design.native.ui.Color.hex(0xb4532a), original.roles(true).accent);
+    try testing.expectError(error.InvalidAppearance, reopened.saveAppearance(.{
+        .reading = .{ .size = 0 },
+    }));
+    try testing.expectEqual(original, reopened.appearance);
+    var saved: [2048]u8 = undefined;
     const json = try reopened.database.readText(
         "SELECT value_json FROM prefs WHERE key='appearance'",
         &saved,

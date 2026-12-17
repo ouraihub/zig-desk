@@ -1,5 +1,6 @@
 //! Launcher destinations and their native toolbar icons.
-const ui = @import("zig_kit_design").native.ui;
+const design = @import("zig_kit_design");
+const ui = design.native.ui;
 const svg_start = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' " ++
     "fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' " ++
     "stroke-linejoin='round'>";
@@ -21,6 +22,21 @@ pub const Page = enum {
             .knowledge => "知识库",
             .translation => "翻译",
         };
+    }
+
+    pub fn content(
+        page: Page,
+        c: *ui.Context,
+        appearance: design.theme.Appearance,
+        roles: design.theme.Roles,
+        width: f32,
+        system_dark: bool,
+    ) void {
+        if (page == .notes) {
+            @import("appearance/reading_options.zig").preview(c, appearance, roles, width, system_dark);
+        } else {
+            design.pageHeading(c, roles, page.title(), "应用业务尚未接入。");
+        }
     }
 
     pub fn drawIcon(page: Page, c: *ui.Context, size: f32) void {

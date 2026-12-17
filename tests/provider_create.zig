@@ -69,12 +69,14 @@ test "provider dialog commits chosen logo, route and sealed key together" {
     launcher.applyPendingModelAction();
     t.frame();
     try click(&t, "外观", .button);
+    t.scroll(500, 500, -10000);
     try click(&t, "暖纸浅色", .button);
     try click(&t, "朱红", .button);
     try click(&t, "模型服务", .button);
     t.advance(0.5);
     try expectSwitchColor(&t, "停用服务商", .hex(design.theme.accent_presets[0].light));
     try click(&t, "外观", .button);
+    t.scroll(500, 500, -10000);
     try click(&t, "蓝", .button);
     try click(&t, "模型服务", .button);
     t.advance(0.5);

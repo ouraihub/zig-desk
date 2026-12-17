@@ -4,7 +4,7 @@ const design = @import("zig_kit_design");
 const ui = design.native.ui;
 const tokens = design.tokens;
 const locale = @import("locale.zig");
-const appearance_view = @import("appearance_view.zig");
+const appearance_view = @import("appearance/appearance_view.zig");
 const ModelEditor = @import("models/editor.zig").Editor;
 const search = @import("search/controller.zig");
 const Roles = design.theme.Roles;
@@ -45,16 +45,23 @@ const groups = [_]struct { title: locale.Key, items: []const Item }{
         .{ .page = .mcp, .title = .settings_mcp, .icon = .plug, .keywords = "mcp tool server 工具 信任 skills agent" },
         .{ .page = .usage, .title = .settings_usage, .icon = .scroll_text, .keywords = "usage token cost 用量 费用 统计 ai agent" },
     } },
-    .{ .title = .settings_appearance, .items = &.{.{ .page = .appearance, .title = .settings_appearance, .icon = .palette, .keywords = "appearance theme 主题 强调色 密度 背景 浅色 深色 系统" }} },
+    .{ .title = .settings_appearance, .items = &.{.{
+        .page = .appearance,
+        .title = .settings_appearance,
+        .icon = .palette,
+        .keywords = "appearance theme 外观 主题 强调色 密度 背景 浅色 深色 系统 代码 文字 字号 行高 正文 字体 标签页 窗口 自定义 CSS Yoru",
+    }} },
     .{ .title = .settings_logs, .items = &.{.{ .page = .logs, .title = .settings_logs, .icon = .scroll_text, .keywords = "logs traceid 日志 诊断 级别 链路 系统" }} },
 };
 
 pub const Settings = struct {
     query: ui.TextBuffer = .{},
     selected: Page = .models,
+    css: @import("appearance/custom_styles.zig").State = .{},
 
     pub fn deinit(s: *Settings) void {
         s.query.deinit();
+        s.css.input.deinit();
     }
 
     pub fn reset(s: *Settings) void {
@@ -74,7 +81,7 @@ pub const Settings = struct {
         return if (narrow) 0 else tokens.layout.settings_sidebar + tokens.layout.border;
     }
 
-    pub const Result = union(enum) { none, leave, retry, discard, models: ModelEditor.Intent, search: search.Intent };
+    pub const Result = union(enum) { none, leave, retry, discard, style, models: ModelEditor.Intent, search: search.Intent };
 
     pub fn draw(
         s: *Settings,
@@ -116,7 +123,8 @@ pub const Settings = struct {
         const inset = if (narrow) tokens.space.sm else tokens.space.md;
         const sidebar = contentLeft(narrow);
         const available = c.size.w - sidebar - 2 * inset;
-        const width = @max(1, if (s.showsModels()) available else @min(tokens.layout.settings_content, available));
+        const limit: f32 = if (s.selected == .appearance) 1120 else tokens.layout.settings_content;
+        const width = @max(1, if (s.showsModels()) available else @min(limit, available));
         ui.key(c, @tagName(s.selected));
         ui.scroll(c, .{
             .width = if (narrow) .fill else .auto,
@@ -126,10 +134,10 @@ pub const Settings = struct {
             .scrollbar = .{ .overlay = roles.border_strong },
         });
         defer ui.end(c);
-        const detail = ui.div(c).column().w(width).gap(tokens.space.lg);
+        const detail = ui.div(c).column().w(width).gap(if (s.selected == .appearance) 8 else tokens.space.lg);
+        if (s.selected == .appearance) _ = detail.pt(1);
         defer detail.end();
         if (s.selected == .appearance) {
-            appearance_view.draw(c, appearance, roles, width, system_dark, saves);
             if (save_failed) {
                 ui.text(c, "外观保存失败。原主题未变更。", .{ .color = roles.danger, .wrap = true });
                 const actions = ui.div(c).row().gap(tokens.space.xs);
@@ -137,6 +145,8 @@ pub const Settings = struct {
                 if (ui.button(c, "重试保存", .{}).clicked) return .retry;
                 if (ui.button(c, "放弃修改", .{ .variant = .ghost }).clicked) return .discard;
             }
+            appearance_view.draw(c, appearance, roles, width, system_dark, saves, &s.css);
+            if (s.css.request != null) return .style;
         } else if (s.selected == .models) {
             if (model_editor.draw(c, roles, model_allocator, width)) |intent|
                 return .{ .models = intent };
