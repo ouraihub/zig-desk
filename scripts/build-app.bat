@@ -148,3 +148,10 @@ echo ERROR: Could not fetch the pinned zig-kit repository. Check GitHub access a
 goto fail_root
 :no_transport
 echo ERROR: curl dependencies are unavailable. Run "%zig_kit_dir%\scripts\build-curl.bat" directly for diagnostics. 1>&2
+:fail_root
+popd
+:fail
+if not defined phase set "phase=prerequisite checks"
+echo ERROR: Packaging failed during %phase%. Intermediate files were kept. 1>&2
+if /i not "%CI%"=="true" pause
+exit /b 1
