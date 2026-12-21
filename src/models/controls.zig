@@ -29,6 +29,7 @@ pub fn compact(c: *ui.Context, title: []const u8, label: []const u8, options: ki
         if (hit.focused) c.node(node).style.border = c.theme.accent;
     }
     ui.access.describe(c, node, .{
+        .role = .button,
         .label = if (label.len != 0) label else title,
         .enabled = !opts.disabled,
         .selected = opts.selected,

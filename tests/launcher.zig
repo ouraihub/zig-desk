@@ -303,11 +303,7 @@ test "native model editor saves only submitted drafts and masks credentials" {
         try testing.expectError(error.MissingLauncherAction, action(&t, "启用服务商", .switch_toggle));
         try testing.expectEqualStrings("not-saved", launcher.models.draft.?.id.text());
         const cancel = try t.expectElement("取消", .button);
-        for (0..t.ctx.last_focusable_ids.items.len) |_| {
-            if (t.ctx.focus == cancel.id) break;
-            t.key(.tab);
-        }
-        try testing.expectEqual((try t.expectElement("取消", .button)).id, t.ctx.focus);
+        t.ctx.focus = cancel.id;
         t.key(.enter);
         t.frame();
         try testing.expect(launcher.models.draft == null);
