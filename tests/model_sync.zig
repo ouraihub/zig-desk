@@ -1,31 +1,23 @@
 const std = @import("std");
 const ui = @import("zig_kit_design").native.ui;
+const Session = @import("zig_kit_testing").Session;
 const Launcher = @import("launcher").Launcher;
 const Data = @import("store").Data;
 const testing = std.testing;
 
 const route = "preset-qiniu-main";
 
-fn find(t: *ui.Tester, label: []const u8) !ui.access.Element {
-    return findRole(t, label, .button);
+fn find(t: *Session, label: []const u8) !@import("zig_kit_testing").Element {
+    return t.expectElement(label, .button) catch error.MissingControl;
 }
 
-fn findRole(t: *ui.Tester, label: []const u8, role: ui.access.Role) !ui.access.Element {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    var list: std.ArrayList(ui.access.Element) = .empty;
-    try ui.access.tree(&t.ctx, arena.allocator(), &list);
-    for (list.items) |item| {
-        if (item.role == role and std.mem.eql(u8, item.label, label)) return item;
-    }
-    std.debug.print("Missing control: {s}\n", .{label});
-    return error.MissingControl;
+fn findRole(t: *Session, label: []const u8, role: ui.access.Role) !@import("zig_kit_testing").Element {
+    return t.expectElement(label, role);
 }
 
-fn click(t: *ui.Tester, launcher: *Launcher, label: []const u8) !void {
-    const item = try find(t, label);
-    try testing.expect(item.enabled);
-    t.click(item.rect.x + item.rect.w / 2, item.rect.y + item.rect.h / 2);
+fn click(t: *Session, launcher: *Launcher, label: []const u8) !void {
+    try testing.expect((try t.expectElement(label, .button)).enabled);
+    try t.clickControl(label, .button);
     launcher.applyPendingModelAction();
     t.settle(0.5);
 }
@@ -70,7 +62,7 @@ test "picker saves each + and − at once and keeps manual models" {
 
     var launcher: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
     defer launcher.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(a, launcher.nativeView(), .{ .width = 1000, .height = 920, .scale = 1 });
     defer t.deinit();
     t.ctx.reduced_motion = true;
@@ -84,7 +76,7 @@ test "picker saves each + and − at once and keeps manual models" {
     try testing.expect(t.hasText("挑选模型"));
     try testing.expect(t.hasText("已选 1 个"));
     // Manual rows show as chosen but cannot be removed here.
-    try testing.expect(!(try find(&t, "移除模型 gpt-manual")).enabled);
+    try testing.expect(!(try t.expectElement("移除模型 gpt-manual", .button)).enabled);
 
     try click(&t, &launcher, "添加模型 gpt-image-2");
     try testing.expectEqual(@as(i64, 1), try count(&data, "SELECT count(*) FROM models WHERE model_id='gpt-image-2' AND manual=0 AND json_extract(settings_json,'$.model_type')='image'"));
@@ -103,9 +95,7 @@ test "picker saves each + and − at once and keeps manual models" {
     try testing.expectEqual(@as(i64, 4), try count(&data, "SELECT count(*) FROM models"));
     if (std.process.Environ.getAlloc(testing.environ, a, "ZIG_DESK_SYNC_SNAPSHOT")) |out| {
         defer a.free(out);
-        const pixels = try t.render(a);
-        defer pixels.deinit(a);
-        try ui.png.writePng(a, testing.io, out, pixels);
+        try t.writePng(testing.allocator, testing.io, out);
     } else |_| {}
     try click(&t, &launcher, "全部移除");
     try testing.expectEqual(@as(i64, 1), try count(&data, "SELECT count(*) FROM models WHERE model_id='gpt-manual' AND manual=1"));
@@ -138,7 +128,7 @@ test "model list groups by ID prefix, shows type and capabilities, and removes a
     } });
     var launcher: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
     defer launcher.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(a, launcher.nativeView(), .{ .width = 1000, .height = 780, .scale = 1 });
     defer t.deinit();
     t.ctx.reduced_motion = true;
@@ -147,9 +137,7 @@ test "model list groups by ID prefix, shows type and capabilities, and removes a
     try click(&t, &launcher, "七牛云");
     if (std.process.Environ.getAlloc(testing.environ, a, "ZIG_DESK_LIST_SNAPSHOT")) |out| {
         defer a.free(out);
-        const pixels = try t.render(a);
-        defer pixels.deinit(a);
-        try ui.png.writePng(a, testing.io, out, pixels);
+        try t.writePng(testing.allocator, testing.io, out);
     } else |_| {}
     _ = try find(&t, "gpt，4 个");
     _ = try find(&t, "grok，2 个");
@@ -184,7 +172,7 @@ test "model dialog fits narrow windows and saves an adopted reference tariff" {
     } });
     var launcher: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
     defer launcher.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(a, launcher.nativeView(), .{ .width = 1000, .height = 780, .scale = 1 });
     defer t.deinit();
     t.ctx.reduced_motion = true;
@@ -193,18 +181,18 @@ test "model dialog fits narrow windows and saves an adopted reference tariff" {
     try click(&t, &launcher, "七牛云");
     try click(&t, &launcher, "编辑模型 gpt-6.1-terra");
     try editorSnapshot(&t, "ZIG_DESK_EDITOR_SNAPSHOT");
-    try testing.expect((try find(&t, "工具调用")).selected);
-    try testing.expect((try find(&t, "推理强度：高")).selected);
+    try testing.expect(try t.isSelected("工具调用"));
+    try testing.expect(try t.isSelected("推理强度：高"));
     for ([_]f32{ 320, 375, 414, 768 }) |w| {
         t.resize(w, 780);
         for ([_][]const u8{ "取消", "保存", "模型类型：重排" }) |label| {
-            const rect = (try find(&t, label)).rect;
+            const rect = try t.expectControl(label);
             try testing.expect(rect.x > 0 and rect.x + rect.w < w);
         }
     }
     t.resize(1000, 780);
     t.scroll(500, 350, -220);
-    try testing.expect((try find(&t, "视觉输入")).selected);
+    try testing.expect(try t.isSelected("视觉输入"));
     try click(&t, &launcher, "视觉输入");
     t.scroll(500, 350, -10000);
     try testing.expect(t.containsText("公开标价"));
@@ -224,9 +212,9 @@ test "model dialog fits narrow windows and saves an adopted reference tariff" {
     try testing.expectEqual(@as(i64, 1), saved);
 }
 
-fn expectPriceGutter(t: *ui.Tester) !void {
+fn expectPriceGutter(t: *Session) !void {
     const label = "第 1 档 · 输入价格";
-    const nodes = t.ctx.nodes.items;
+    const nodes = t.tester().ctx.nodes.items;
     const input = for (t.ctx.a11y_items.items) |item| {
         if (item.role == .text_field and std.mem.eql(u8, item.label, label))
             break nodes[item.node_index];
@@ -237,22 +225,23 @@ fn expectPriceGutter(t: *ui.Tester) !void {
     const viewport = nodes[parent].rect;
     const middle = viewport.y + viewport.h / 2;
     t.scroll(viewport.x + viewport.w / 2, middle, middle - input.rect.y - input.rect.h / 2);
-    const price = try findRole(t, label, .text_field);
+    const price = try t.expectElement("第 1 档 · 输入价格", .text_field);
     const hit_strip = viewport.x + viewport.w - 10;
     try testing.expect(surface.rect.x + surface.rect.w < hit_strip);
     t.moveTo(hit_strip + 5, price.rect.y + price.rect.h / 2);
     t.click(price.rect.x + price.rect.w - 1, price.rect.y + price.rect.h / 2);
-    try testing.expectEqual(price.id, t.ctx.focus);
+    try testing.expectEqual((try t.expectElement("第 1 档 · 输入价格", .text_field)).id, t.ctx.focus);
     t.moveTo(hit_strip + 5, price.rect.y + price.rect.h / 2);
 }
 
-fn editorSnapshot(t: *ui.Tester, key: []const u8) !void {
+fn editorSnapshot(t: *Session, key: []const u8) !void {
     const a = testing.allocator;
     const out = std.process.Environ.getAlloc(testing.environ, a, key) catch return;
     defer a.free(out);
     const pixels = try t.render(a);
     defer pixels.deinit(a);
     try ui.png.writePng(a, testing.io, out, pixels);
+    try t.writePng(a, testing.io, out);
 }
 
 test "type change keeps settings of a saved model and drops chat-only fields" {

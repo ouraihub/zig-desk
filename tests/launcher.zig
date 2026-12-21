@@ -1,37 +1,26 @@
 const std = @import("std");
 const design = @import("zig_kit_design");
 const ui = design.native.ui;
+const Session = @import("zig_kit_testing").Session;
 const Launcher = @import("launcher").Launcher;
 const Data = @import("store").Data;
 const testing = std.testing;
 
-fn elementFor(t: *ui.Tester, label: []const u8, role: ui.access.Role) !ui.access.Element {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    var elements: std.ArrayList(ui.access.Element) = .empty;
-    try ui.access.tree(&t.ctx, arena.allocator(), &elements);
-    for (elements.items) |element| {
-        if (element.role == role and std.mem.eql(u8, element.label, label)) {
-            return element;
-        }
-    }
-    return error.MissingLauncherAction;
+fn action(t: *Session, label: []const u8, role: ui.access.Role) !ui.Rect {
+    const element = t.expectElement(label, role) catch return error.MissingLauncherAction;
+    return element.rect;
 }
 
-fn action(t: *ui.Tester, label: []const u8, role: ui.access.Role) !ui.Rect {
-    return (try elementFor(t, label, role)).rect;
-}
-
-fn click(t: *ui.Tester, label: []const u8, role: ui.access.Role) !void {
-    const r = try action(t, label, role);
-    t.click(r.x + r.w / 2, r.y + r.h / 2);
+fn click(t: *Session, label: []const u8, role: ui.access.Role) !void {
+    _ = try t.expectElement(label, role);
+    try t.clickControl(label, role);
 }
 
 test "launcher tiles wrap and stay inside narrow windows" {
     for ([_]f32{ 320, 375, 414, 768 }) |width| {
         var launcher: Launcher = .{};
         defer launcher.deinit();
-        var t: ui.Tester = undefined;
+        var t: Session = undefined;
         try t.init(testing.allocator, launcher.nativeView(), .{
             .width = width,
             .height = 480,
@@ -59,7 +48,7 @@ test "launcher tiles wrap and stay inside narrow windows" {
 test "launching an existing page reuses its tab and closing the last returns home" {
     var launcher: Launcher = .{};
     defer launcher.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(testing.allocator, launcher.nativeView(), .{
         .width = 375,
         .height = 480,
@@ -79,7 +68,7 @@ test "launching an existing page reuses its tab and closing the last returns hom
 test "open pages appear side by side and the earlier page remains selectable" {
     var launcher: Launcher = .{};
     defer launcher.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(testing.allocator, launcher.nativeView(), .{
         .width = 768,
         .height = 480,
@@ -103,7 +92,7 @@ test "open pages appear side by side and the earlier page remains selectable" {
 test "settings appearance controls preview follow-system, density and accent" {
     var launcher: Launcher = .{};
     defer launcher.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(testing.allocator, launcher.nativeView(), .{ .width = 1188, .height = 791, .scale = 1 });
     defer t.deinit();
     t.ctx.reduce_motion = true;
@@ -127,8 +116,8 @@ test "settings appearance controls preview follow-system, density and accent" {
     try testing.expectEqual(active, launcher.appearance.activePreset(system_dark));
     try testing.expectEqual(if (system_dark) design.theme.Preset.yoru_lilac else .yoru_dusk, launcher.appearance.activePreset(!system_dark));
     try testing.expect(!std.meta.eql(expected, t.ctx.theme.background));
-    try testing.expectEqual(system_dark, (try elementFor(&t, "Yoru 暮山", .button)).selected);
-    try testing.expectEqual(!system_dark, (try elementFor(&t, "Yoru 丁香", .button)).selected);
+    try testing.expectEqual(system_dark, try t.registeredSelected("Yoru 暮山"));
+    try testing.expectEqual(!system_dark, try t.registeredSelected("Yoru 丁香"));
     try click(&t, if (system_dark) "深色主题" else "浅色主题", .radio_button);
     try testing.expect(!launcher.appearance.follow_system);
     try testing.expectEqual(active, launcher.appearance.preset);
@@ -146,7 +135,7 @@ test "appearance wraps and scrolls to density at narrow widths" {
     for ([_]f32{ 320, 375, 414, 768 }) |width| {
         var launcher: Launcher = .{};
         defer launcher.deinit();
-        var t: ui.Tester = undefined;
+        var t: Session = undefined;
         try t.init(testing.allocator, launcher.nativeView(), .{
             .width = width,
             .height = 480,
@@ -170,14 +159,14 @@ test "installed Windows fonts shape mixed scripts at default and 150 percent sca
     for ([_]f32{ 1, 1.5 }) |scale| {
         var launcher: Launcher = .{};
         defer launcher.deinit();
-        var t: ui.Tester = undefined;
+        var t: Session = undefined;
         try t.init(testing.allocator, launcher.nativeView(), .{
             .width = 320,
             .height = 480,
             .scale = scale,
         });
         defer t.deinit();
-        const layout = t.text.layout(line, design.tokens.text.heading);
+        const layout = t.textSystem().layout(line, design.tokens.text.heading);
         const count = try std.unicode.utf8CountCodepoints(line);
         try testing.expectEqual(count, layout.glyphs.len);
         for (layout.glyphs) |glyph| try testing.expect(glyph.glyph != 0);
@@ -185,7 +174,7 @@ test "installed Windows fonts shape mixed scripts at default and 150 percent sca
     }
 }
 
-fn modelButton(t: *ui.Tester, launcher: *Launcher, label: []const u8) !void {
+fn modelButton(t: *Session, launcher: *Launcher, label: []const u8) !void {
     try click(t, label, .button);
     launcher.applyPendingModelAction();
     t.frame();
@@ -204,7 +193,7 @@ test "model settings place provider rail beside details only above reference bre
     defer data.deinit();
     var launcher: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
     defer launcher.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(a, launcher.nativeView(), .{ .width = 1187, .height = 785, .scale = 1 });
     defer t.deinit();
     launcher.appearance.accent = design.theme.accent_presets[0].light;
@@ -246,7 +235,7 @@ test "model settings place provider rail beside details only above reference bre
     const secret = "fixture-inline-key";
     try click(&t, key_input, .text_field);
     t.textOps(&.{.{ .insert = secret }}); // Windows clipboard delivers a text insertion.
-    try testing.expectEqualStrings("", (try elementFor(&t, key_input, .text_field)).value);
+    try testing.expectEqualStrings("", (try t.expectElement(key_input, .text_field)).value);
     try testing.expect(launcher.models.pending == null);
     try data.provider_db.exec("CREATE TEMP TRIGGER deny_first_key BEFORE INSERT ON endpoint_keys " ++
         "BEGIN SELECT RAISE(ABORT,'fixture'); END");
@@ -278,8 +267,8 @@ test "model settings place provider rail beside details only above reference bre
     try testing.expectEqual(@as(i64, 1), try data.provider_db.scalarInt("SELECT count(*) FROM endpoint_keys"));
 }
 
-fn expectDisabled(t: *ui.Tester, title: []const u8) !void {
-    try testing.expect(!(try elementFor(t, title, .button)).enabled);
+fn expectDisabled(t: *Session, title: []const u8) !void {
+    try testing.expect(!(try t.expectElement(title, .button)).enabled);
 }
 
 test "native model editor saves only submitted drafts and masks credentials" {
@@ -297,7 +286,7 @@ test "native model editor saves only submitted drafts and masks credentials" {
         defer data.deinit();
         var launcher: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
         defer launcher.deinit();
-        var t: ui.Tester = undefined;
+        var t: Session = undefined;
         try t.init(a, launcher.nativeView(), .{ .width = 1000, .height = 920, .scale = 1 });
         defer t.deinit();
         try modelButton(&t, &launcher, "设置");
@@ -313,12 +302,12 @@ test "native model editor saves only submitted drafts and masks credentials" {
         t.typeText("not-saved");
         try testing.expectError(error.MissingLauncherAction, action(&t, "启用服务商", .switch_toggle));
         try testing.expectEqualStrings("not-saved", launcher.models.draft.?.id.text());
-        const cancel = try elementFor(&t, "取消", .button);
+        const cancel = try t.expectElement("取消", .button);
         for (0..t.ctx.last_focusable_ids.items.len) |_| {
             if (t.ctx.focus == cancel.id) break;
             t.key(.tab);
         }
-        try testing.expectEqual(cancel.id, t.ctx.focus);
+        try testing.expectEqual((try t.expectElement("取消", .button)).id, t.ctx.focus);
         t.key(.enter);
         t.frame();
         try testing.expect(launcher.models.draft == null);
@@ -354,13 +343,13 @@ test "native model editor saves only submitted drafts and masks credentials" {
         try click(&t, "新 API 密钥", .text_field);
         t.typeText(secret);
         try testing.expect(!t.containsText(secret));
-        try testing.expectEqualStrings("", (try elementFor(&t, "新 API 密钥", .text_field)).value);
+        try testing.expectEqualStrings("", (try t.expectElement("新 API 密钥", .text_field)).value);
         try modelButton(&t, &launcher, "保存修改");
         try testing.expect(launcher.models.draft == null);
         try testing.expect(t.hasText("********"));
         try testing.expect(t.hasText("1 / 1 已启用"));
         try modelButton(&t, &launcher, "关闭密钥管理");
-        try testing.expectEqual((try elementFor(&t, "管理密钥", .button)).id, t.ctx.focus);
+        try testing.expectEqual((try t.expectElement("管理密钥", .button)).id, t.ctx.focus);
     }
     {
         var data = try Data.openPath(io, a, path);
@@ -393,7 +382,7 @@ test "route settings modal edits protocol and deletes a saved route" {
     defer data.deinit();
     var launcher: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
     defer launcher.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(a, launcher.nativeView(), .{ .width = 1000, .height = 920, .scale = 1 });
     defer t.deinit();
     try modelButton(&t, &launcher, "设置");
@@ -409,7 +398,7 @@ test "route settings modal edits protocol and deletes a saved route" {
     try testing.expectEqual(.openai_responses, launcher.models.draft.?.protocol);
     try testing.expect(t.hasText("GET https://api.qnaigc.com/v1/models"));
     try click(&t, "取消", .button);
-    try testing.expectEqual((try elementFor(&t, "线路设置", .button)).id, t.ctx.focus);
+    try testing.expectEqual((try t.expectElement("线路设置", .button)).id, t.ctx.focus);
     try testing.expect(t.hasText("API 地址"));
     try click(&t, "线路设置", .button);
     try testing.expectEqual(.openai_chat, launcher.models.draft.?.protocol);

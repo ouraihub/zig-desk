@@ -1,6 +1,7 @@
 const std = @import("std");
 const ui = @import("nanoui").ui;
 const Probe = @import("platform_probe").Probe;
+const Session = @import("zig_kit_testing").Session;
 const testing = std.testing;
 
 const options: ui.TesterOptions = .{ .width = 560, .height = 480, .scale = 1 };
@@ -8,7 +9,7 @@ const options: ui.TesterOptions = .{ .width = 560, .height = 480, .scale = 1 };
 test "native button and select apply one action each" {
     var probe: Probe = .{};
     defer probe.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(testing.allocator, probe.nativeView(), options);
     defer t.deinit();
 
@@ -22,7 +23,7 @@ test "native button and select apply one action each" {
 test "caption maps its drag, maximize and client regions separately" {
     var probe: Probe = .{};
     defer probe.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(testing.allocator, probe.nativeView(), options);
     defer t.deinit();
 
@@ -34,7 +35,7 @@ test "caption maps its drag, maximize and client regions separately" {
 test "Enter inserts a newline and Ctrl+Enter only submits outside composition" {
     var probe: Probe = .{};
     defer probe.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(testing.allocator, probe.nativeView(), options);
     defer t.deinit();
 
@@ -59,23 +60,23 @@ test "the password field masks its pixels and never reports its value" {
     var probe: Probe = .{};
     defer probe.deinit();
     probe.password.set(secret);
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(testing.allocator, probe.nativeView(), options);
     defer t.deinit();
     t.ctx.reduce_motion = true;
     t.settle(0.5);
 
     // Content of equal length must produce identical pixels before focus.
-    const first = try t.render(testing.allocator);
+    const first = try t.tester().render(testing.allocator);
     defer first.deinit(testing.allocator);
     probe.password.set(other);
     t.settle(0.5);
-    const second = try t.render(testing.allocator);
+    const second = try t.tester().render(testing.allocator);
     defer second.deinit(testing.allocator);
     try testing.expect(std.mem.eql(u8, first.bytes, second.bytes));
     probe.password.clear();
     t.settle(0.5);
-    const empty = try t.render(testing.allocator);
+    const empty = try t.tester().render(testing.allocator);
     defer empty.deinit(testing.allocator);
     try testing.expect(!std.mem.eql(u8, second.bytes, empty.bytes));
 
@@ -84,23 +85,14 @@ test "the password field masks its pixels and never reports its value" {
     try testing.expectEqualStrings(secret, probe.password.text());
     try testing.expect(!t.containsText(secret));
 
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    var elements: std.ArrayList(ui.access.Element) = .empty;
-    try ui.access.tree(&t.ctx, arena.allocator(), &elements);
-    for (elements.items) |element| {
-        if (element.role == .text_field and std.mem.eql(u8, element.label, label)) {
-            try testing.expectEqualStrings("", element.value);
-            return;
-        }
-    }
-    return error.PasswordFieldMissingFromSemanticTree;
+    const field = try t.expectElement(label, .text_field);
+    try testing.expectEqualStrings("", field.value);
 }
 
 test "the warm preset reaches the native canvas and the caption" {
     var probe: Probe = .{ .preset = .warm_light };
     defer probe.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     const opts: ui.TesterOptions = .{
         .width = options.width,
         .height = options.height,

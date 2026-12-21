@@ -2,6 +2,7 @@ const std = @import("std");
 const testing = std.testing;
 const ui = @import("zig_kit_design").native.ui;
 const Launcher = @import("launcher").Launcher;
+const Session = @import("zig_kit_testing").Session;
 const store = @import("store");
 const http = @import("zig_kit_http");
 const io = testing.io;
@@ -13,38 +14,28 @@ fn pathFor(tmp: testing.TmpDir) ![]u8 {
     return std.fmt.allocPrint(a, "{s}\\conversation-test", .{path[0..len]});
 }
 
-fn activate(l: *Launcher, t: *ui.Tester, label: []const u8) !void {
+fn activate(l: *Launcher, t: *Session, label: []const u8) !void {
     try activateRole(l, t, label, .button);
 }
 
-fn activateRole(l: *Launcher, t: *ui.Tester, label: []const u8, role: ui.access.Role) !void {
-    var arena = std.heap.ArenaAllocator.init(a);
-    defer arena.deinit();
-    var tree: std.ArrayList(ui.access.Element) = .empty;
-    try ui.access.tree(&t.ctx, arena.allocator(), &tree);
-    for (tree.items) |e| {
-        if (e.role != role or !std.mem.eql(u8, e.label, label)) continue;
-        try testing.expect(e.enabled);
-        t.click(e.rect.x + e.rect.w / 2, e.rect.y + e.rect.h / 2);
-        l.applyPendingModelAction();
-        t.settle(0.2);
-        return;
-    }
-    std.debug.print("Missing chat control: {s}\n", .{label});
-    return error.MissingChatControl;
+fn activateRole(l: *Launcher, t: *Session, label: []const u8, role: ui.access.Role) !void {
+    _ = try t.expectElement(label, role);
+    try t.clickControl(label, role);
+    l.applyPendingModelAction();
+    t.settle(0.2);
 }
 
-fn snapshot(t: *ui.Tester) !void {
+fn snapshot(t: *Session) !void {
     try snapshotNamed(t, "ZIG_DESK_CHAT_SNAPSHOT");
 }
 
-fn snapshotNamed(t: *ui.Tester, name: [:0]const u8) !void {
+fn snapshotNamed(t: *Session, name: [:0]const u8) !void {
     const path = std.process.Environ.getAlloc(testing.environ, a, name) catch |err| switch (err) {
         error.EnvironmentVariableMissing => return,
         else => return err,
     };
     defer a.free(path);
-    const pixels = try t.render(a);
+    const pixels = try t.tester().render(a);
     defer pixels.deinit(a);
     try ui.png.writePng(a, io, path, pixels);
 }
@@ -79,7 +70,7 @@ test "rapid IME commits keep focus while a draft save is queued" {
     defer data.deinit();
     var l: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
     defer l.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(a, l.nativeView(), .{ .width = 900, .height = 700 });
     defer t.deinit();
     t.ctx.reduced_motion = true;
@@ -148,7 +139,7 @@ test "native conversation displays live text, saves independently from the netwo
         var l: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
         defer l.deinit();
         l.chat_state.available = true;
-        var t: ui.Tester = undefined;
+        var t: Session = undefined;
         try t.init(a, l.nativeView(), .{ .width = 900, .height = 700 });
         defer t.deinit();
         t.ctx.reduced_motion = true;

@@ -3,35 +3,27 @@ const design = @import("zig_kit_design");
 const ui = design.native.ui;
 const Launcher = @import("launcher").Launcher;
 const Data = @import("store").Data;
+const Session = @import("zig_kit_testing").Session;
 const Catalog = @import("store").model_catalog;
 const testing = std.testing;
 
-fn element(t: *ui.Tester, label: []const u8, role: ui.access.Role) !ui.access.Element {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    var list: std.ArrayList(ui.access.Element) = .empty;
-    try ui.access.tree(&t.ctx, arena.allocator(), &list);
-    for (list.items) |item| {
-        if (item.role == role and std.mem.eql(u8, item.label, label)) return item;
-    }
-    std.debug.print("Missing control: {s}\n", .{label});
-    return error.MissingControl;
+fn element(t: *Session, label: []const u8, role: ui.access.Role) !@import("zig_kit_testing").Element {
+    return t.expectElement(label, role);
 }
 
-fn click(t: *ui.Tester, label: []const u8, role: ui.access.Role) !void {
-    const r = (try element(t, label, role)).rect;
-    t.click(r.x + r.w / 2, r.y + r.h / 2);
+fn click(t: *Session, label: []const u8, role: ui.access.Role) !void {
+    try t.clickControl(label, role);
     t.settle(0.5);
 }
 
-fn fill(t: *ui.Tester, label: []const u8, content: []const u8) !void {
+fn fill(t: *Session, label: []const u8, content: []const u8) !void {
     try click(t, label, .text_field);
     t.typeText(content);
     t.settle(0.5);
 }
 
-fn expectSwitchColor(t: *ui.Tester, label: []const u8, color: ui.Color) !void {
-    const rect = (try element(t, label, .switch_toggle)).rect;
+fn expectSwitchColor(t: *Session, label: []const u8, color: ui.Color) !void {
+    const rect = try t.expectControlRole(label, .switch_toggle);
     const pixels = try t.render(testing.allocator);
     defer pixels.deinit(testing.allocator);
     const x: usize = @intFromFloat(rect.x + 8);
@@ -55,7 +47,7 @@ test "provider dialog commits chosen logo, route and sealed key together" {
     var launcher: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
     defer launcher.deinit();
     launcher.model_host.?.run(&launcher.models, .reload);
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(a, launcher.nativeView(), .{ .width = 1200, .height = 800, .scale = 1 });
     defer t.deinit();
     t.ctx.reduced_motion = true;
@@ -82,23 +74,23 @@ test "provider dialog commits chosen logo, route and sealed key together" {
     t.advance(0.5);
     try expectSwitchColor(&t, "停用服务商", .hex(design.theme.accent_presets[1].light));
     try click(&t, "新建服务商", .button);
-    try testing.expect(!(try element(&t, "添加", .button)).enabled);
-    const protocol_width = (try element(&t, "协议", .button)).rect.w;
+    try testing.expect(!(try t.expectElement("添加", .button)).enabled);
+    const protocol_width = (try t.expectControlRole("协议", .button)).w;
     for ([_][]const u8{ "例如 OpenAI", "输入 API 密钥（可选）", "Base URL：https://example.com" }) |label| {
-        try testing.expectApproxEqAbs(protocol_width, (try element(&t, label, .text_field)).rect.w, 1);
+        try testing.expectApproxEqAbs(protocol_width, (try t.expectControlRole(label, .text_field)).w, 1);
     }
     try click(&t, "取消", .button);
     try testing.expectEqual(@as(i64, 3), try data.provider_db.scalarInt("SELECT count(*) FROM providers"));
     try click(&t, "新建服务商", .button);
     try click(&t, "内置头像", .button);
-    const search_rect = (try element(&t, "搜索头像", .text_field)).rect;
+    const search_rect = try t.expectControlRole("搜索头像", .text_field);
     var bars = t.ctx.scrollbars.iterator();
     const bar = while (bars.next()) |item| {
         const g = item.value_ptr.*;
         if (@abs(g.track_x + 10 - search_rect.x - search_rect.w) <= 1) break g;
     } else return error.MissingAvatarScrollbar;
     t.scroll(search_rect.x + 24, bar.track_y + 24, -48);
-    const scrolled = (try element(&t, "百度 Baidu", .button)).rect;
+    const scrolled = try t.expectControlRole("百度 Baidu", .button);
     try testing.expect(scrolled.y < bar.track_y + 50);
     t.scroll(search_rect.x + 24, bar.track_y + 24, 48);
     const x = bar.track_x + 5;
@@ -109,12 +101,12 @@ test "provider dialog commits chosen logo, route and sealed key together" {
     try fill(&t, "搜索头像", "deepseek");
     try click(&t, "DeepSeek", .button);
     try click(&t, "重置头像", .button);
-    try testing.expect(!(try element(&t, "重置头像", .button)).enabled);
+    try testing.expect(!(try t.expectElement("重置头像", .button)).enabled);
     try click(&t, "内置头像", .button);
     try click(&t, "DeepSeek", .button);
     try fill(&t, "例如 OpenAI", "Fixture Provider");
     try fill(&t, "输入 API 密钥（可选）", "fixture-provider-secret");
-    try testing.expectEqualStrings("", (try element(&t, "输入 API 密钥（可选）", .text_field)).value);
+    try testing.expectEqualStrings("", (try t.expectElement("输入 API 密钥（可选）", .text_field)).value);
     try click(&t, "协议", .button);
     try click(&t, "Anthropic Messages", .button);
     try fill(&t, "Base URL：https://example.com", "https://example.test");
@@ -151,7 +143,7 @@ test "provider dialog commits chosen logo, route and sealed key together" {
     try testing.expectEqualStrings(route.id, saved.keys[0].endpoint_id);
     try testing.expectEqualStrings("********", saved.keys[0].masked);
 
-    const primary = (try element(&t, "打开 API 密钥管理", .button)).rect;
+    const primary = try t.expectControlRole("打开 API 密钥管理", .button);
     t.moveTo(primary.x + 10, primary.y + primary.h / 2);
     try click(&t, "复制密钥", .button);
     const main_copy = launcher.models.pending orelse return error.CopyNotQueued;
@@ -230,7 +222,7 @@ test "preset creation keeps the draft and saves a separate route" {
     var launcher: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
     defer launcher.deinit();
     launcher.model_host.?.run(&launcher.models, .reload);
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(a, launcher.nativeView(), .{ .width = 1024, .height = 580, .scale = 1 });
     defer t.deinit();
     t.ctx.reduced_motion = true;
@@ -241,8 +233,8 @@ test "preset creation keeps the draft and saves a separate route" {
     const secret = "fixture-new-instance-key";
     try fill(&t, "输入 API 密钥（可选）", secret);
     // On a short window the form scrolls independently of the footer.
-    const endpoint = (try element(&t, "协议", .button)).rect;
-    t.scroll(endpoint.x + 10, endpoint.y + 10, -350);
+    const endpoint_rect = try t.expectControlRole("协议", .button);
+    t.scroll(endpoint_rect.x + 10, endpoint_rect.y + 10, -350);
     try click(&t, "更多设置", .button);
     try click(&t, "从预设创建（可选）", .button);
     try click(&t, "七牛云", .button);
@@ -250,8 +242,7 @@ test "preset creation keeps the draft and saves a separate route" {
     try click(&t, "从预设创建（可选）", .button);
     try click(&t, "Fenno", .button);
     try testing.expect(t.hasText("GET https://api.fenno.ai/v1/models"));
-    const url = (try element(&t, "Base URL：https://example.com", .text_field)).rect;
-    t.click(url.x + url.w / 2, url.y + url.h / 2);
+    try t.clickControl("Base URL：https://example.com", .text_field);
     t.textOps(&.{ .{ .command = .select_all }, .{ .insert = "https://example.test/v1" } });
     try click(&t, "从预设创建（可选）", .button);
     try click(&t, "硅基流动", .button);

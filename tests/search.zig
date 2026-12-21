@@ -1,6 +1,7 @@
 const std = @import("std");
 const testing = std.testing;
 const ui = @import("zig_kit_design").native.ui;
+const Session = @import("zig_kit_testing").Session;
 const Launcher = @import("launcher").Launcher;
 const Data = @import("store").Data;
 const storage = @import("store").search_store;
@@ -16,56 +17,46 @@ fn open(tmp: *const testing.TmpDir) !Data {
     return Data.openPath(io, a, root);
 }
 
-fn element(t: *ui.Tester, label: []const u8, role: ui.access.Role) !ui.access.Element {
-    var arena = std.heap.ArenaAllocator.init(a);
-    defer arena.deinit();
-    var tree: std.ArrayList(ui.access.Element) = .empty;
-    try ui.access.tree(&t.ctx, arena.allocator(), &tree);
-    for (tree.items) |entry| {
-        if (entry.role == role and std.mem.eql(u8, entry.label, label)) return entry;
-    }
-    std.debug.print("Missing search control: {s}\n", .{label});
-    return error.MissingSearchControl;
+fn element(t: *Session, label: []const u8, role: ui.access.Role) !@import("zig_kit_testing").Element {
+    return t.expectElement(label, role);
 }
 
-fn activate(t: *ui.Tester, l: *Launcher, label: []const u8) !void {
-    const button = try element(t, label, .button);
+fn activate(t: *Session, l: *Launcher, label: []const u8) !void {
+    const button = try t.expectElement(label, .button);
     try testing.expect(button.enabled);
-    t.click(button.rect.x + button.rect.w / 2, button.rect.y + button.rect.h / 2);
+    try t.clickControl(label, .button);
     l.applyPendingModelAction();
     t.settle(0.4);
 }
 
-fn enter(t: *ui.Tester, l: *Launcher) !void {
+fn enter(t: *Session, l: *Launcher) !void {
     try activate(t, l, "设置");
     try activate(t, l, "网络搜索");
 }
 
-fn snapshot(t: *ui.Tester, env: [:0]const u8) !void {
+fn snapshot(t: *Session, env: [:0]const u8) !void {
     const path = std.process.Environ.getAlloc(testing.environ, a, env) catch |err| switch (err) {
         error.EnvironmentVariableMissing => return,
         else => return err,
     };
     defer a.free(path);
-    const pixels = try t.render(a);
-    defer pixels.deinit(a);
-    try ui.png.writePng(a, io, path, pixels);
+    try t.writePng(a, io, path);
 }
 
 test "switching settings pages keeps the title bar and sidebar in place" {
     var l: Launcher = .{};
     defer l.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(a, l.nativeView(), .{ .width = 1200, .height = 800, .scale = 1 });
     defer t.deinit();
     try activate(&t, &l, "设置");
 
     const title_bar_height = t.ctx.title_bar_height;
-    const back = (try element(&t, "返回", .button)).rect;
-    const search_field = (try element(&t, "搜索设置", .text_field)).rect;
+    const back = try t.expectControl("返回");
+    const search_field = try t.expectControl("搜索设置");
     for ([_][]const u8{ "网络搜索", "MCP 工具", "用量统计", "模型服务" }) |label| {
         try activate(&t, &l, label);
-        try testing.expect((try element(&t, label, .button)).selected);
+        try testing.expect(try t.isSelected(label));
         try testing.expectEqual(title_bar_height, t.ctx.title_bar_height);
         try testing.expectEqual(back, (try element(&t, "返回", .button)).rect);
         try testing.expectEqual(search_field, (try element(&t, "搜索设置", .text_field)).rect);
@@ -79,7 +70,7 @@ test "native search keeps credential operations independent of address drafts" {
     defer data.deinit();
     var l: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
     defer l.deinit();
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(a, l.nativeView(), .{ .width = 1120, .height = 920, .scale = 1 });
     defer t.deinit();
     t.ctx.reduced_motion = true;
@@ -87,7 +78,7 @@ test "native search keeps credential operations independent of address drafts" {
     try snapshot(&t, "ZIG_DESK_SEARCH_SNAPSHOT");
     for ([_]f32{ 320, 375, 414, 768 }) |width| {
         t.resize(width, 920);
-        const rect = (try element(&t, "网页搜索服务商", .button)).rect;
+        const rect = try t.expectControl("网页搜索服务商");
         try testing.expect(rect.x >= 0 and rect.x + rect.w < width);
     }
     t.resize(1120, 920);
@@ -147,7 +138,7 @@ test "search uses the preferred key, rotates only on authentication or rate limi
     var l: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
     defer l.deinit();
     l.search_settings.available = true;
-    var t: ui.Tester = undefined;
+    var t: Session = undefined;
     try t.init(a, l.nativeView(), .{ .width = 1120, .height = 920, .scale = 1 });
     defer t.deinit();
     t.ctx.reduced_motion = true;

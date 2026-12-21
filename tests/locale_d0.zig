@@ -1,6 +1,7 @@
 const std = @import("std");
 const design = @import("zig_kit_design");
 const ui = design.native.ui;
+const Session = @import("zig_kit_testing").Session;
 const testing = std.testing;
 const roles = design.theme.Preset.light.roles();
 
@@ -43,7 +44,7 @@ const FocusFixture = struct {
 test "host label change preserves text focus, caret and marked input" {
     var fixture: FocusFixture = .{};
     defer fixture.draft.deinit();
-    var tester: ui.Tester = undefined;
+    var tester: Session = undefined;
     try tester.init(testing.allocator, ui.View.init(&fixture, FocusFixture.view), .{ .width = 320, .height = 160 });
     defer tester.deinit();
     try tester.clickText("输入消息");
