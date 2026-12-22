@@ -161,29 +161,27 @@ pub const Page = struct {
             p.editor.bind(doc);
             if (p.editor.live.caret == null) p.editor.live.activate(0);
             const workspace = ui.div(c).row().wFull().grow().clip();
-            defer workspace.end();
             p.drawSidebar(c, roles, palette);
             const editor = ui.div(c).column().grow().hFull().clip();
-            defer editor.end();
             const title = ui.div(c).row().wFull().h(44).px(18).itemsCenter().border(palette.hairline);
-            defer title.end();
             ui.icon(c, "doc.text", .{ .size = 15, .color = palette.ink_soft });
             ui.text(c, if (p.state.path) |path| std.fs.path.basename(path) else "无标题笔记", .{ .size = 13, .color = palette.ink });
             ui.spacer(c);
             ui.icon(c, "star", .{ .size = 16, .color = palette.ink_faint });
             ui.icon(c, "more-horizontal", .{ .size = 16, .color = palette.ink_faint });
+            title.end();
             p.editor.before(c);
             p.editor.toolbarView(c, palette);
-            {
-                ui.keyInt(c, doc.target().identity.generation);
-                const body = ui.div(c).column().wFull().grow().clip();
-                defer body.end();
-                p.editor.draw(c, palette, width - 250);
-            }
+            ui.keyInt(c, doc.target().identity.generation);
+            const body = ui.div(c).column().wFull().grow().clip();
+            p.editor.draw(c, palette, width - 250);
             if (p.editor.live.field.last_id != 0 and p.editor.live.field.last_id <= std.math.maxInt(u32))
                 ui.access.describe(c, @intCast(p.editor.live.field.last_id), .{ .role = .text_field, .label = "Markdown 正文" });
+            body.end();
             p.editor.overlays(c, palette);
             if (p.editor.notice.len != 0) ui.text(c, p.editor.notice, .{ .color = roles.danger, .wrap = true });
+            editor.end();
+            workspace.end();
             if (p.pending == null) if (p.editor.takeImageRequest()) |target| {
                 p.pending = .{ .action = .pick_image, .image = target };
                 return true;
