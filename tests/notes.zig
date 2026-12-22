@@ -120,6 +120,35 @@ test "notes sidebar creates folders, sorts, searches and persists favorites" {
         _ = launcher.notes.dispatch();
         t.frame();
         try eq("alpha document", launcher.notes.state.document.?.text());
+        t.resize(1154, 770);
+        const toolbar = try t.expectControlRole("格式工具栏", .list);
+        const rule = try t.expectControlRole("水平分割线", .button);
+        try expect(rule.x + rule.w <= toolbar.x + toolbar.w);
+        try clickNoteMenu(&t, "Alpha.md", "生成笔记名称");
+        _ = launcher.notes.dispatch();
+        t.frame();
+        _ = try t.expectControlRole("alpha document", .button);
+        try std.testing.expectError(error.ControlNotFound, t.expectControlRole("Alpha.md", .button));
+        try clickNoteMenu(&t, "alpha document", "重命名");
+        try t.clickControl("笔记名称", .text_field);
+        t.textOps(&.{ .{ .command = .select_all }, .{ .insert = "旅行记录" } });
+        try t.clickControl("确定重命名", .button);
+        _ = launcher.notes.dispatch();
+        t.frame();
+        try expect(t.control("旅行记录") != null);
+        try clickNoteMenu(&t, "旅行记录", "删除");
+        try t.clickControl("取消", .button);
+        try expect(t.control("旅行记录") != null);
+        try clickNoteMenu(&t, "旅行记录", "删除");
+        try t.clickControl("确认删除", .button);
+        _ = launcher.notes.dispatch();
+        t.frame();
+        try expect(t.control("旅行记录") == null and launcher.notes.state.document == null);
+        const file = try tmp.dir.openFile(io, "Alpha.md", .{});
+        defer file.close(io);
+        var bytes: [14]u8 = undefined;
+        try expect(try file.readPositionalAll(io, &bytes, 0) == bytes.len);
+        try eq("alpha document", &bytes);
         t.resize(320, 480);
         const first = try t.expectControlRole("新建文件", .button);
         const last = try t.expectControlRole("搜索", .button);
@@ -131,4 +160,11 @@ test "notes sidebar creates folders, sorts, searches and persists favorites" {
     try launcher.notes.library.load(io, a, tmp.dir);
     const i = launcher.notes.library.find(zebra) orelse return error.MissingNote;
     try expect(launcher.notes.library.entries.items[i].favorite);
+}
+
+fn clickNoteMenu(t: *Session, label: []const u8, action: []const u8) !void {
+    const row = try t.expectControlRole(label, .button);
+    t.inner.secondaryClick(row.x + 10, row.y + row.h / 2);
+    t.settle(0.25);
+    try t.clickText(action);
 }

@@ -10,6 +10,7 @@ const Icon = @import("icons.zig").Icon;
 const catalog = @import("library.zig");
 const Library = catalog.Library;
 const path = std.fs.path;
+const note_menu = @import("note_menu.zig");
 
 pub const Intent = union(enum) {
     new,
@@ -18,6 +19,7 @@ pub const Intent = union(enum) {
     open_entry: usize,
     toggle_favorite: usize,
     toggle_draft_favorite,
+    note_action: note_menu.Action,
 };
 
 pub const Sidebar = struct {
@@ -30,11 +32,22 @@ pub const Sidebar = struct {
     descending: bool = false,
     sort_open: bool = false,
     reset_scroll: bool = false,
+    context_open: bool = false,
+    context_index: ?usize = null,
+    context_anchor: ui.Rect = .{},
+    rename_open: bool = false,
+    rename_input: ui.TextBuffer = .{},
 
     pub fn deinit(s: *Sidebar) void {
         s.folder_name.deinit();
         s.query.deinit();
+        s.rename_input.deinit();
         s.* = .{};
+    }
+
+    pub fn dismissNoteMenu(s: *Sidebar) void {
+        s.context_open = false;
+        s.rename_open = false;
     }
 
     pub fn resetFilters(s: *Sidebar) void {
@@ -46,7 +59,8 @@ pub const Sidebar = struct {
 
     pub fn ownsFocus(s: *const Sidebar, id: u64) bool {
         return id != 0 and ((s.creating and s.folder_name.last_id == id) or
-            (s.searching and s.query.last_id == id));
+            (s.searching and s.query.last_id == id) or
+            (s.rename_open and s.rename_input.last_id == id));
     }
 
     pub fn draw(
@@ -75,7 +89,25 @@ pub const Sidebar = struct {
             defer row.end();
             if (field(c, roles, &s.query, "搜索笔记", "搜索笔记…", blocked).changed) s.reset_scroll = true;
         }
+        if (s.rename_open and s.renameForm(c, roles, blocked, enabled))
+            intent = .{ .note_action = .{ .kind = .rename, .index = s.context_index } };
         if (s.list(c, roles, palette, enabled, library, title, active_path, draft_favorite, draft_folder)) |next| intent = next;
+        if (!enabled) s.context_open = false;
+        if (s.context_open) {
+            const entry = if (s.context_index) |i| library.entries.items[i] else null;
+            const favorite = if (entry) |saved| saved.favorite else draft_favorite;
+            const has_path = if (entry) |saved| note_menu.supportsExternal(saved.path) else if (active_path) |file|
+                note_menu.supportsExternal(file)
+            else
+                false;
+            if (note_menu.draw(c, &s.context_open, s.context_anchor, has_path, favorite)) |kind| {
+                if (kind == .rename) {
+                    s.rename_input.set(if (entry) |saved| saved.title orelse path.basename(saved.path) else title.?);
+                    s.rename_input.focus();
+                    s.rename_open = true;
+                } else intent = .{ .note_action = .{ .kind = kind, .index = s.context_index } };
+            }
+        }
         if (enabled) {
             ui.key(c, "notes-footer");
             const footer = ui.div(c).row().wFull().h(48).px(12).itemsCenter();
@@ -128,7 +160,8 @@ pub const Sidebar = struct {
     }
 
     fn composing(s: *const Sidebar, c: *ui.Context) bool {
-        if ((s.creating and hasMarked(c, &s.folder_name)) or (s.searching and hasMarked(c, &s.query))) return true;
+        if ((s.creating and hasMarked(c, &s.folder_name)) or (s.searching and hasMarked(c, &s.query)) or
+            (s.rename_open and hasMarked(c, &s.rename_input))) return true;
         if (!s.ownsFocus(c.focus)) return false;
         for (c.input.opsFor(c.focus)) |op| if (op == .set_marked and op.set_marked.text.len != 0) return true;
         return false;
@@ -153,6 +186,22 @@ pub const Sidebar = struct {
             return false;
         }
         return ready and (create or result.submitted);
+    }
+
+    fn renameForm(s: *Sidebar, c: *ui.Context, roles: Roles, blocked: bool, enabled: bool) bool {
+        ui.key(c, "notes-rename-form");
+        const box = ui.div(c).column().wFull().p(8).gap(4);
+        defer box.end();
+        const input = ui.div(c).row().wFull().h(26);
+        const result = field(c, roles, &s.rename_input, "笔记名称", "笔记名称", blocked);
+        input.end();
+        const row = ui.div(c).row().wFull().gap(4);
+        defer row.end();
+        const live = enabled and !s.composing(c);
+        const ready = live and s.rename_input.text().len != 0;
+        const save = formButton(c, "确定重命名", .primary, ready);
+        if (formButton(c, "取消重命名", .ghost, live)) s.rename_open = false;
+        return s.rename_open and ready and (save or result.submitted);
     }
 
     fn list(
@@ -195,8 +244,10 @@ pub const Sidebar = struct {
             if (filtered) {
                 if (entry.folder) continue;
             } else if (!inFolder(library, entry.path, current)) continue;
-            const name = path.basename(entry.path);
-            if (!matches(query, s.favorites_only, name, entry.favorite)) continue;
+            const filename = path.basename(entry.path);
+            const name = entry.title orelse filename;
+            if (!matches(query, s.favorites_only, name, entry.favorite) and
+                !matches(query, s.favorites_only, filename, entry.favorite)) continue;
             rows.append(a, .{ .index = i, .name = name, .folder = entry.folder }) catch return empty(c, palette, "无法显示笔记列表");
         }
         if (rows.items.len == 0) {
@@ -221,11 +272,22 @@ pub const Sidebar = struct {
                 ui.key(c, "notes-entry-name");
                 const name = ui.div(c).row().grow().minW(0).hFull().px(4).gap(6).itemsCenter().rounded(5).clip().control();
                 defer name.end();
-                if (row.index) |i| {
-                    if (clicked(buttonHit(c, roles, name, row.name, enabled, selected))) {
-                        if (row.folder) s.navigate(c, i) else if (!selected) intent = .{ .open_entry = i };
+                const hit = buttonHit(c, roles, name, row.name, enabled, selected);
+                if (!row.folder and !s.rename_open) if (hit) |event| {
+                    if (event.secondary_clicked or (event.focused and c.input.shift and c.input.key == .f10)) {
+                        s.sort_open = false;
+                        s.context_index = row.index;
+                        s.context_anchor = if (event.secondary_clicked)
+                            .{ .x = c.input.mouse.x, .y = c.input.mouse.y, .w = 1, .h = 1 }
+                        else
+                            event.rect orelse .{};
+                        s.context_open = true;
+                        c.changed = true;
                     }
-                }
+                };
+                if (clicked(hit)) if (row.index) |i| {
+                    if (row.folder) s.navigate(c, i) else if (!selected) intent = .{ .open_entry = i };
+                };
                 ui.icon(c, if (row.folder) "folder" else "doc.text", .{ .size = 14, .color = if (selected) palette.accent else palette.ink_soft });
                 ui.text(c, row.name, .{ .size = 12, .color = palette.ink, .truncate = .ellipsis });
             }
@@ -246,6 +308,7 @@ pub const Sidebar = struct {
     fn navigate(s: *Sidebar, c: *ui.Context, folder: ?usize) void {
         s.cancelFolder(c);
         s.folder = folder;
+        s.dismissNoteMenu();
         s.reset_scroll = true;
     }
 };

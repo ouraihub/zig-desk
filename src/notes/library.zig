@@ -15,6 +15,7 @@ pub const Entry = struct {
     path: []const u8,
     folder: bool,
     favorite: bool,
+    title: ?[]const u8 = null,
 };
 
 pub const Library = struct {
@@ -49,7 +50,10 @@ pub const Library = struct {
 
     pub fn deinit(l: *Library) void {
         const a = l.allocator;
-        for (l.entries.items) |entry| a.free(entry.path);
+        for (l.entries.items) |entry| {
+            a.free(entry.path);
+            if (entry.title) |title| a.free(title);
+        }
         l.entries.deinit(a);
         if (l.base) |base| a.free(base);
         l.* = .{};
@@ -135,6 +139,29 @@ pub const Library = struct {
         try l.persist(storage);
     }
 
+    pub fn renameNote(l: *Library, i: usize, title: []const u8) !void {
+        const storage = l.storage orelse return error.NotesUnavailable;
+        if (i >= l.entries.items.len or l.entries.items[i].folder) return error.InvalidEntry;
+        const owned = try copyTitle(l.allocator, title);
+        errdefer l.allocator.free(owned);
+        const entry = &l.entries.items[i];
+        const old = entry.title;
+        entry.title = owned;
+        errdefer entry.title = old;
+        try l.persist(storage);
+        if (old) |previous| l.allocator.free(previous);
+    }
+
+    pub fn removeNote(l: *Library, i: usize) !void {
+        const storage = l.storage orelse return error.NotesUnavailable;
+        if (i >= l.entries.items.len or l.entries.items[i].folder) return error.InvalidEntry;
+        const entry = l.entries.orderedRemove(i);
+        errdefer l.entries.insertAssumeCapacity(i, entry);
+        try l.persist(storage);
+        l.allocator.free(entry.path);
+        if (entry.title) |title| l.allocator.free(title);
+    }
+
     fn readCatalog(l: *Library, io: std.Io, root: Dir) !void {
         if (!try hasCatalog(io, root)) return;
         const file = openCatalog(io, root) catch |err| switch (err) {
@@ -165,10 +192,12 @@ pub const Library = struct {
             };
             errdefer l.allocator.free(path);
             if (path.len >= Dir.max_path_bytes or l.find(path) != null) return error.InvalidCatalog;
+            const title = if (entry.title) |label| try copyTitle(l.allocator, label) else null;
             l.entries.appendAssumeCapacity(.{
                 .path = path,
                 .folder = entry.folder,
                 .favorite = entry.favorite,
+                .title = title,
             });
         }
     }
@@ -195,6 +224,14 @@ pub const Library = struct {
         if (replace) try stage.replace(io) else try stage.link(io);
     }
 };
+
+pub fn copyTitle(a: Allocator, value: []const u8) ![]const u8 {
+    const title = std.mem.trim(u8, value, " \t");
+    if (title.len == 0 or title.len > 255 or !std.unicode.utf8ValidateSlice(title))
+        return error.InvalidTitle;
+    for (title) |byte| if (byte < 32 or byte == 127) return error.InvalidTitle;
+    return a.dupe(u8, title);
+}
 
 /// Compare expected UTF-8 paths without rewriting user-selected paths.
 pub fn samePath(a: []const u8, b: []const u8) bool {

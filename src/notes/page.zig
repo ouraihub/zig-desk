@@ -9,12 +9,15 @@ const Editor = @import("zig_kit_note_editor").Editor;
 const Target = @import("zig_kit_note").Target;
 const State = @import("state.zig").State;
 const Icon = @import("icons.zig").Icon;
-const Library = @import("library.zig").Library;
+const catalog = @import("library.zig");
+const Library = catalog.Library;
+const note_menu = @import("note_menu.zig");
+const chrome = @import("chrome.zig");
 const Sidebar = @import("sidebar.zig").Sidebar;
 const kit = native.kit;
 const extensions = [_][]const u8{ "md", "markdown", "txt" };
 const workspace_inset = 4;
-const sidebar_width = 210;
+const sidebar_width = 170;
 
 pub const Action = union(enum) {
     new,
@@ -23,6 +26,7 @@ pub const Action = union(enum) {
     create_folder,
     toggle_favorite: usize,
     toggle_draft_favorite,
+    note_action: note_menu.Action,
     save,
     save_as,
     close_tab,
@@ -44,18 +48,22 @@ pub const Page = struct {
     menu_open: bool = false,
     draft_folder: ?usize = null,
     draft_favorite: bool = false,
+    draft_title: ?[]const u8 = null,
 
     pub fn deinit(p: *Page) void {
         p.editor.deinit();
         p.state.deinit();
         p.sidebar.deinit();
         p.library.deinit();
+        p.clearDraftTitle();
     }
 
     /// Opening the notes app shows the library without creating a document.
     pub fn begin(p: *Page) void {
         p.notice = "";
         p.menu_open = false;
+        p.sidebar.dismissNoteMenu();
+        p.clearDraftTitle();
         p.editor.bind(null);
     }
 
@@ -75,7 +83,7 @@ pub const Page = struct {
         switch (action) {
             .open_entry => |i| {
                 if (p.state.path) |path| {
-                    if (std.mem.eql(u8, path, p.library.entries.items[i].path)) return false;
+                    if (catalog.samePath(path, p.library.entries.items[i].path)) return false;
                 }
                 if (p.state.isDirty()) {
                     p.confirmation = action;
@@ -88,6 +96,10 @@ pub const Page = struct {
             },
             .save, .save_as => if (p.state.document == null) return false,
             .create_folder, .toggle_favorite, .toggle_draft_favorite => {},
+            .note_action => |item| if (item.kind == .remove) {
+                p.confirmation = action;
+                return false;
+            },
             .pick_image => return false,
         }
         p.pending = .{ .action = action };
@@ -123,6 +135,8 @@ pub const Page = struct {
                 error.InvalidFolder, error.UnsafeNotesPath => "此文件夹已不可用，请返回笔记库。",
                 error.NotesUnavailable => "笔记库不可用，无法创建文件夹。",
                 error.FolderRollbackFailed => "文件夹已创建，但登记失败且无法撤销，请检查笔记目录。",
+                error.InvalidTitle => "请输入有效的笔记名称（最多 255 字节）。",
+                error.OpenFailed => "无法使用系统默认应用打开这份笔记。",
                 error.FileTooBig => "文件超过 16 MiB。",
                 error.InvalidUtf8 => "文件不是有效的 UTF-8。",
                 else => "笔记操作失败，请检查路径、权限或可用内存。",
@@ -144,6 +158,8 @@ pub const Page = struct {
                 p.bindDocument();
                 p.draft_folder = p.sidebar.folder;
                 p.draft_favorite = false;
+                p.clearDraftTitle();
+                p.sidebar.dismissNoteMenu();
                 p.sidebar.resetFilters();
                 p.editor.live.activate(0);
             },
@@ -167,6 +183,7 @@ pub const Page = struct {
             },
             .toggle_favorite => |i| try p.library.toggleFavorite(i),
             .toggle_draft_favorite => p.draft_favorite = !p.draft_favorite,
+            .note_action => |item| try p.performNoteAction(arena, item),
             .save, .save_as => return p.save(arena, job.action == .save_as),
             .pick_image => |target| {
                 const paths = (try native.dialog.open(arena, .{
@@ -196,9 +213,70 @@ pub const Page = struct {
     fn openDocument(p: *Page, path: []const u8, discard: bool) !void {
         if (discard) try p.state.openDiscarding(path) else try p.state.open(path);
         p.bindDocument();
+        p.sidebar.dismissNoteMenu();
+        p.clearDraftTitle();
         p.draft_folder = null;
         p.draft_favorite = false;
         if (p.editor.text().len == 0) p.editor.live.activate(0);
+    }
+
+    fn clearDraftTitle(p: *Page) void {
+        if (p.draft_title) |name| p.state.allocator.free(name);
+        p.draft_title = null;
+    }
+
+    fn performNoteAction(p: *Page, arena: std.mem.Allocator, item: note_menu.Action) !void {
+        const path = if (item.index) |i| p.library.entries.items[i].path else p.state.path;
+        const current = if (item.index == null) p.state.document != null else if (p.state.path) |active|
+            catalog.samePath(active, path.?)
+        else
+            false;
+        if (item.index == null and !current) return error.NoDocument;
+        switch (item.kind) {
+            .favorite => if (item.index) |i| try p.library.toggleFavorite(i) else {
+                p.draft_favorite = !p.draft_favorite;
+            },
+            .external => try note_menu.openExternal(p.state.io orelse return error.NoIo, path orelse return error.NoPath),
+            .generate, .rename => {
+                var other: State = .{ .allocator = arena, .io = p.state.io };
+                defer other.deinit();
+                const name = if (item.kind == .rename) p.sidebar.rename_input.text() else blk: {
+                    if (!current) try other.open(path.?);
+                    const doc = if (current) &p.state.document.? else &other.document.?;
+                    break :blk note_menu.generatedName(doc.text());
+                };
+                if (item.index) |i| try p.library.renameNote(i, name) else {
+                    const owned = try catalog.copyTitle(p.state.allocator, name);
+                    p.clearDraftTitle();
+                    p.draft_title = owned;
+                }
+                p.sidebar.dismissNoteMenu();
+            },
+            .markdown => {
+                var other: State = .{ .allocator = arena, .io = p.state.io };
+                defer other.deinit();
+                if (!current) try other.open(path.?);
+                const doc = if (current) &p.state.document.? else &other.document.?;
+                try note_menu.exportMarkdown(&p.state, arena, if (path) |file| std.fs.path.stem(file) else "笔记", doc.text());
+            },
+            .remove => {
+                if (item.index) |i| {
+                    try p.library.removeNote(i);
+                    if (p.sidebar.folder) |folder| {
+                        if (folder > i) p.sidebar.folder = folder - 1;
+                    }
+                    if (p.draft_folder) |folder| {
+                        if (folder > i) p.draft_folder = folder - 1;
+                    }
+                }
+                p.sidebar.dismissNoteMenu();
+                if (current) {
+                    p.editor.deinit();
+                    p.state.discard();
+                    p.clearDraftTitle();
+                }
+            },
+        }
     }
 
     fn folderPath(p: *const Page, folder: ?usize) []const u8 {
@@ -212,8 +290,16 @@ pub const Page = struct {
             p.notice = if (saved) "笔记已保存，但未能加入笔记列表。" else "笔记已打开，但未能加入笔记列表。";
             return;
         };
+        const index = p.library.find(path).?;
+        if (p.draft_title) |name| {
+            p.library.renameNote(index, name) catch {
+                p.notice = "笔记已保存，但未能保存名称。再次保存可重试。";
+                return;
+            };
+            p.clearDraftTitle();
+        }
         if (!p.draft_favorite) return;
-        p.library.setFavorite(p.library.find(path).?, true) catch {
+        p.library.setFavorite(index, true) catch {
             p.notice = "笔记已保存，但未能保存收藏状态。再次保存可重试。";
             return;
         };
@@ -300,6 +386,7 @@ pub const Page = struct {
                     .open_entry => |i| .{ .open_entry = i },
                     .toggle_favorite => |i| .{ .toggle_favorite = i },
                     .toggle_draft_favorite => .toggle_draft_favorite,
+                    .note_action => |item| .{ .note_action = item },
                 };
             }
             ui.div(c).w(1).hFull().bg(palette.hairline).end();
@@ -334,14 +421,17 @@ pub const Page = struct {
 
     fn header(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, blocked: bool) ?Action {
         const bar = ui.div(c).row().wFull().h(43).px(12).gap(8).itemsCenter();
-        const toggle = iconButton(c, roles, .sidebar, if (p.sidebar_hidden) "展开笔记侧栏" else "收起笔记侧栏", !blocked);
-        if (toggle.clicked) p.sidebar_hidden = !p.sidebar_hidden;
+        const toggle = chrome.iconButton(c, roles, .sidebar, if (p.sidebar_hidden) "展开笔记侧栏" else "收起笔记侧栏", !blocked);
+        if (toggle.clicked) {
+            p.sidebar_hidden = !p.sidebar_hidden;
+            p.sidebar.dismissNoteMenu();
+        }
         if (p.state.document != null) {
             const name = ui.div(c).grow().clip();
             ui.text(c, p.title(), .{ .size = 13, .truncate = .ellipsis });
             name.end();
         } else ui.spacer(c);
-        const more = iconButton(c, roles, .more, "笔记菜单", !blocked);
+        const more = chrome.iconButton(c, roles, .more, "笔记菜单", !blocked);
         if (more.clicked) p.menu_open = !p.menu_open;
         bar.end();
         ui.div(c).wFull().h(1).bg(palette.hairline).end();
@@ -359,7 +449,12 @@ pub const Page = struct {
     }
 
     fn title(p: *const Page) []const u8 {
-        return if (p.state.path) |path| std.fs.path.basename(path) else "无标题笔记";
+        if (p.draft_title) |name| return name;
+        const path = p.state.path orelse return "无标题笔记";
+        if (p.library.find(path)) |i| {
+            if (p.library.entries.items[i].title) |name| return name;
+        }
+        return std.fs.path.basename(path);
     }
 
     fn status(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) void {
@@ -367,7 +462,7 @@ pub const Page = struct {
         defer row.end();
         const rendered = p.editor.mode == .preview;
         const blocked = p.editor.popupOpen() or p.editor.inputComposing(c);
-        if (statusButton(c, roles, if (rendered) "编辑源码" else "所见即所得", "</>", !rendered) and !blocked) {
+        if (chrome.modeButton(c, roles, rendered) and !blocked) {
             p.editor.toggle(.preview);
             if (p.editor.mode == .preview) c.focus = p.editor.live.field.last_id;
         }
@@ -379,48 +474,29 @@ pub const Page = struct {
     }
 
     fn confirm(p: *Page, c: *ui.Context, roles: Roles, next: Action) bool {
-        ui.text(c, "笔记有未保存的更改。", .{ .wrap = true });
+        const deleting = next == .note_action;
+        const message = if (!deleting) "笔记有未保存的更改。" else if (next.note_action.index != null or p.state.path != null)
+            "要移除此笔记吗？原文件保留，未保存的改动会被丢弃。"
+        else
+            "要删除这份未保存的笔记吗？";
+        ui.text(c, message, .{ .wrap = true });
         if (p.pending != null) return false;
         const choices = ui.div(c).row().wFull().wrapRows(4).gap(6);
         defer choices.end();
-        if (button(c, roles, "保存并继续")) p.pending = .{ .action = next, .decision = .save };
-        if (button(c, roles, "放弃更改")) p.pending = .{ .action = next, .decision = .discard };
-        if (button(c, roles, "取消") or c.shortcut(.{ .key = ui.Shortcut.escape })) {
+        if (deleting) {
+            if (kit.button(c, "确认删除", .{ .variant = .danger }).clicked)
+                p.pending = .{ .action = next, .decision = .discard };
+        } else {
+            for ([_][]const u8{ "保存并继续", "放弃更改" }, [_]@FieldType(Job, "decision"){ .save, .discard }) |label, decision| {
+                if (control(c, roles, .{ .label = label, .text = label }))
+                    p.pending = .{ .action = next, .decision = decision };
+            }
+        }
+        if (control(c, roles, .{ .label = "取消", .text = "取消" }) or c.shortcut(.{ .key = ui.Shortcut.escape })) {
             p.confirmation = null;
-            p.editor.focus(c);
+            if (p.state.document != null) p.editor.focus(c);
             c.changed = true;
         }
         return p.pending != null;
     }
 };
-
-fn iconButton(c: *ui.Context, roles: Roles, icon: Icon, label: []const u8, enabled: bool) ui.Interaction {
-    ui.key(c, @tagName(icon));
-    const box = ui.div(c).size(26, 28).center().rounded(5).control().tooltip(label, .{});
-    defer box.end();
-    const hit = c.interact(box.index, .{ .focusable = enabled });
-    if (!enabled) c.node(box.index).interactive = false;
-    ui.access.describe(c, box.index, .{ .role = .button, .label = label, .enabled = enabled });
-    if (enabled and hit.hovered) _ = box.bg(roles.control_hover);
-    if (enabled and hit.focus_visible) _ = box.border(roles.accent);
-    icon.draw(c, 16, roles.text_muted);
-    if (enabled and hit.clicked) c.changed = true;
-    return hit;
-}
-
-fn statusButton(c: *ui.Context, roles: Roles, label: []const u8, text: []const u8, selected: bool) bool {
-    ui.key(c, text);
-    const box = ui.div(c).h(24).px(6).center().rounded(4).control().tooltip(label, .{});
-    defer box.end();
-    const hit = c.interact(box.index, .{ .focusable = true });
-    ui.access.describe(c, box.index, .{ .role = .button, .label = label, .selected = selected });
-    if (hit.hovered or selected) _ = box.bg(roles.control_hover);
-    if (hit.focused) _ = box.border(roles.accent);
-    ui.text(c, text, .{ .size = 11.5, .color = if (selected) roles.accent else roles.text_muted });
-    if (hit.clicked) c.changed = true;
-    return hit.clicked;
-}
-
-fn button(c: *ui.Context, roles: Roles, label: []const u8) bool {
-    return control(c, roles, .{ .label = label, .text = label });
-}
