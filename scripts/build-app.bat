@@ -78,7 +78,6 @@ if not exist "dist\licenses\" (
     mkdir "dist\licenses" || goto fail_root
 )
 call :install "src\icons\LICENSE-LUCIDE" "dist\licenses\LICENSE-LUCIDE" || goto fail_root
-call :install "..\zig-kit\src\ai_ui\picker_assets\LICENSE-REMIX" "dist\licenses\LICENSE-REMIX" || goto fail_root
 call :install "src\models\provider_logos\LICENSE" "dist\licenses\LICENSE-Provider-Logos" || goto fail_root
 call :install "..\zig-kit\src\ai\LICENSE-OMP-model-reference" "dist\licenses\LICENSE-OMP-model-reference" || goto fail_root
 call :install "%curl_cache%\curl-8.23.0\COPYING" "dist\licenses\LICENSE-curl" || goto fail_root
