@@ -218,10 +218,6 @@ pub const Page = struct {
         name.end();
         ui.icon(c, "more-horizontal", .{ .size = 14, .color = palette.ink_faint });
         list.end();
-        const footer_actions = ui.div(c).row().wFull().h(30).px(14).gap(12).itemsCenter();
-        _ = control(c, roles, .{ .label = "显示收藏笔记", .icon = "star", .w = 25, .h = 25 });
-        _ = control(c, roles, .{ .label = "搜索笔记", .icon = "search", .w = 25, .h = 25 });
-        footer_actions.end();
         const footer = ui.div(c).row().wFull().h(42).itemsCenter().justifyCenter();
         const hint = ui.div(c).row().h(28).px(8).gap(5).itemsCenter().rounded(6).bg(palette.paper).border(palette.hairline);
         ui.icon(c, "file-text", .{ .size = 13, .color = palette.ink_faint });
@@ -266,11 +262,6 @@ pub const Page = struct {
         ui.spacer(c);
         ui.icon(c, "more-horizontal", .{ .size = 16, .color = palette.ink_faint });
         main_header.end();
-        const main_empty = ui.div(c).column().grow().itemsCenter().justifyCenter().gap(12);
-        ui.icon(c, "inbox", .{ .size = 42, .color = palette.ink_faint });
-        ui.text(c, "暂无笔记", .{ .size = 14, .color = palette.ink_soft });
-        if (button(c, roles, "新建笔记")) intent = .new;
-        main_empty.end();
         main.end();
         _ = width;
         return intent;
