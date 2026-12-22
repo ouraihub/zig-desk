@@ -238,15 +238,9 @@ pub const Page = struct {
         }
         header.end();
         const empty_list = ui.div(c).column().wFull().grow().center();
-        defer empty_list.end();
         ui.text(c, "暂无笔记", .{ .size = 12, .color = palette.ink_soft });
+        empty_list.end();
         sidebar.end();
-
-        const main = ui.div(c).column().grow().hFull().center().gap(12);
-        defer main.end();
-        ui.icon(c, "doc", .{ .size = 42, .color = palette.ink_faint });
-        ui.text(c, "暂无笔记", .{ .size = 14, .color = palette.ink_soft });
-        if (button(c, roles, "新建笔记")) intent = .new;
         _ = width;
         return intent;
     }
