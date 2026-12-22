@@ -15,7 +15,7 @@ test "notes edit preserves CRLF and provisional text stays out of shared history
     try t.clickControl("新建笔记", .button);
     _ = launcher.notes.dispatch();
     t.frame();
-    try t.clickControl("Markdown 正文", .text_field);
+    try t.clickText("Markdown 正文");
     t.typeText("前\r\n");
     try t.clickControl("打开启动台", .button);
     try t.clickControl("笔记", .button);

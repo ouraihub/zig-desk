@@ -159,21 +159,36 @@ pub const Page = struct {
         var action: ?Action = null;
         if (p.state.document) |*doc| {
             p.editor.bind(doc);
+            if (p.editor.live.caret == null) p.editor.live.activate(0);
+            const workspace = ui.div(c).row().wFull().grow().clip();
+            defer workspace.end();
+            p.drawSidebar(c, roles, palette);
+            const editor = ui.div(c).column().grow().hFull().clip();
+            defer editor.end();
+            const title = ui.div(c).row().wFull().h(44).px(18).itemsCenter().border(palette.hairline);
+            defer title.end();
+            ui.icon(c, "doc.text", .{ .size = 15, .color = palette.ink_soft });
+            ui.text(c, if (p.state.path) |path| std.fs.path.basename(path) else "无标题笔记", .{ .size = 13, .color = palette.ink });
+            ui.spacer(c);
+            ui.icon(c, "star", .{ .size = 16, .color = palette.ink_faint });
+            ui.icon(c, "more-horizontal", .{ .size = 16, .color = palette.ink_faint });
             p.editor.before(c);
             p.editor.toolbarView(c, palette);
             {
                 ui.keyInt(c, doc.target().identity.generation);
                 const body = ui.div(c).column().wFull().grow().clip();
                 defer body.end();
-                p.editor.draw(c, palette, width);
+                p.editor.draw(c, palette, width - 250);
             }
+            if (p.editor.live.field.last_id != 0 and p.editor.live.field.last_id <= std.math.maxInt(u32))
+                ui.access.describe(c, @intCast(p.editor.live.field.last_id), .{ .role = .text_field, .label = "Markdown 正文" });
             p.editor.overlays(c, palette);
             if (p.editor.notice.len != 0) ui.text(c, p.editor.notice, .{ .color = roles.danger, .wrap = true });
             if (p.pending == null) if (p.editor.takeImageRequest()) |target| {
                 p.pending = .{ .action = .pick_image, .image = target };
                 return true;
             };
-            action = p.status(c, roles, palette, width);
+            action = p.status(c, roles, palette, width - 250);
         } else {
             action = p.empty(c, roles, palette, width);
         }
@@ -183,6 +198,31 @@ pub const Page = struct {
             if (c.shortcut(.{ .ctrl = true, .shift = true, .key = 's' })) action = .save_as;
         }
         return if (action) |intent| p.request(intent) else false;
+    }
+
+    fn drawSidebar(_: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette) void {
+        const sidebar = ui.div(c).column().w(250).hFull().border(roles.border_muted).bg(palette.paper_raised);
+        const header = ui.div(c).row().wFull().h(44).px(16).gap(14).itemsCenter();
+        for ([_]struct { label: []const u8, icon: []const u8 }{
+            .{ .label = "新建笔记", .icon = "doc" },
+            .{ .label = "导入笔记", .icon = "folder" },
+            .{ .label = "排序笔记", .icon = "chevron.up.chevron.down" },
+            .{ .label = "收藏笔记", .icon = "star.fill" },
+            .{ .label = "搜索笔记", .icon = "magnifyingglass" },
+        }) |item| _ = control(c, roles, .{ .label = item.label, .icon = item.icon, .w = 25, .h = 25 });
+        header.end();
+        const item = ui.div(c).row().wFull().h(30).px(16).gap(8).itemsCenter().bg(palette.chrome_hover).rounded(5);
+        defer item.end();
+        ui.icon(c, "doc.text", .{ .size = 14, .color = palette.accent });
+        ui.text(c, "无标题笔记", .{ .size = 12, .color = palette.ink });
+        ui.spacer(c);
+        ui.icon(c, "more-horizontal", .{ .size = 14, .color = palette.ink_faint });
+        ui.spacer(c);
+        const footer = ui.div(c).row().wFull().h(42).px(18).gap(5).itemsCenter();
+        defer footer.end();
+        ui.icon(c, "doc", .{ .size = 14, .color = palette.ink_faint });
+        ui.text(c, "拖拽 .md 文件或从此处导入", .{ .size = 11.5, .color = palette.ink_faint });
+        sidebar.end();
     }
 
     fn empty(_: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) ?Action {
