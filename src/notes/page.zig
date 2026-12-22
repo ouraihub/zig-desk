@@ -241,6 +241,19 @@ pub const Page = struct {
         ui.text(c, "暂无笔记", .{ .size = 12, .color = palette.ink_soft });
         empty_list.end();
         sidebar.end();
+
+        const main = ui.div(c).column().grow().hFull().clip();
+        const main_header = ui.div(c).row().wFull().h(44).px(18).itemsCenter().border(palette.hairline);
+        ui.icon(c, "sidebar", .{ .size = 15, .color = palette.ink_soft });
+        ui.spacer(c);
+        ui.icon(c, "more-horizontal", .{ .size = 16, .color = palette.ink_faint });
+        main_header.end();
+        const main_empty = ui.div(c).column().grow().center().gap(12);
+        ui.icon(c, "archive", .{ .size = 42, .color = palette.ink_faint });
+        ui.text(c, "暂无笔记", .{ .size = 14, .color = palette.ink_soft });
+        if (button(c, roles, "新建笔记")) intent = .new;
+        main_empty.end();
+        main.end();
         _ = width;
         return intent;
     }
