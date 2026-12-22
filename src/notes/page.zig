@@ -200,26 +200,22 @@ pub const Page = struct {
 
     fn drawSidebar(_: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette) void {
         const sidebar = ui.div(c).column().w(250).hFull().border(roles.border_muted).bg(palette.paper_raised);
-        const header = ui.div(c).row().wFull().h(44).px(16).gap(14).itemsCenter();
+        const header = ui.div(c).row().wFull().h(38).px(14).gap(12).itemsCenter();
         for ([_]struct { label: []const u8, icon: []const u8 }{
-            .{ .label = "新建笔记", .icon = "doc" },
-            .{ .label = "导入笔记", .icon = "folder" },
-            .{ .label = "排序笔记", .icon = "chevron.up.chevron.down" },
-            .{ .label = "收藏笔记", .icon = "star.fill" },
-            .{ .label = "搜索笔记", .icon = "magnifyingglass" },
-        }) |item| _ = control(c, roles, .{ .label = item.label, .icon = item.icon, .w = 25, .h = 25 });
+            .{ .label = "新建笔记", .icon = "file-plus" },
+            .{ .label = "新建文件夹", .icon = "folder-plus" },
+            .{ .label = "排序笔记", .icon = "list-ordered" },
+            .{ .label = "显示收藏笔记", .icon = "star" },
+            .{ .label = "搜索笔记", .icon = "search" },
+        }) |item| _ = control(c, roles, .{ .label = item.label, .icon = item.icon, .w = 28, .h = 28 });
         header.end();
-        const item = ui.div(c).row().wFull().h(30).px(16).gap(8).itemsCenter().bg(palette.chrome_hover).rounded(5);
+        const item = ui.div(c).row().wFull().h(30).px(12).gap(6).itemsCenter().bg(palette.chrome_hover).rounded(5).clip();
         defer item.end();
         ui.icon(c, "doc.text", .{ .size = 14, .color = palette.accent });
-        ui.text(c, "无标题笔记", .{ .size = 12, .color = palette.ink });
-        ui.spacer(c);
+        const name = ui.div(c).grow().clip();
+        ui.text(c, "无标题笔记", .{ .size = 12, .color = palette.ink, .truncate = .ellipsis });
+        name.end();
         ui.icon(c, "more-horizontal", .{ .size = 14, .color = palette.ink_faint });
-        ui.spacer(c);
-        const footer = ui.div(c).row().wFull().h(42).px(18).gap(5).itemsCenter();
-        defer footer.end();
-        ui.icon(c, "doc", .{ .size = 14, .color = palette.ink_faint });
-        ui.text(c, "拖拽 .md 文件或从此处导入", .{ .size = 11.5, .color = palette.ink_faint });
         sidebar.end();
     }
 
@@ -227,14 +223,14 @@ pub const Page = struct {
         const shell = ui.div(c).row().wFull().grow().clip();
         defer shell.end();
         const sidebar = ui.div(c).column().w(250).hFull().border(roles.border_muted).bg(palette.paper_raised);
-        const header = ui.div(c).row().wFull().h(44).px(16).gap(14).itemsCenter();
+        const header = ui.div(c).row().wFull().h(38).px(14).gap(12).itemsCenter();
         var intent: ?Action = null;
         for ([_]struct { label: []const u8, icon: []const u8, action: ?Action }{
-            .{ .label = "新建笔记", .icon = "doc", .action = .new },
-            .{ .label = "导入笔记", .icon = "folder", .action = .open },
-            .{ .label = "排序笔记", .icon = "chevron.up.chevron.down", .action = null },
-            .{ .label = "收藏笔记", .icon = "star.fill", .action = null },
-            .{ .label = "搜索笔记", .icon = "magnifyingglass", .action = null },
+            .{ .label = "新建笔记", .icon = "file-plus", .action = .new },
+            .{ .label = "新建文件夹", .icon = "folder-plus", .action = null },
+            .{ .label = "排序笔记", .icon = "list-ordered", .action = null },
+            .{ .label = "显示收藏笔记", .icon = "star", .action = null },
+            .{ .label = "搜索笔记", .icon = "search", .action = null },
         }) |item| {
             if (control(c, roles, .{ .label = item.label, .icon = item.icon, .w = 25, .h = 25 })) {
                 if (item.action) |action| intent = action;
@@ -244,10 +240,6 @@ pub const Page = struct {
         const empty_list = ui.div(c).column().wFull().grow().center();
         defer empty_list.end();
         ui.text(c, "暂无笔记", .{ .size = 12, .color = palette.ink_soft });
-        const footer = ui.div(c).row().wFull().h(42).px(18).gap(5).itemsCenter();
-        defer footer.end();
-        ui.icon(c, "doc", .{ .size = 14, .color = palette.ink_faint });
-        ui.text(c, "拖拽 .md 文件或从此处导入", .{ .size = 11.5, .color = palette.ink_faint });
         sidebar.end();
 
         const main = ui.div(c).column().grow().hFull().center().gap(12);
@@ -260,7 +252,6 @@ pub const Page = struct {
     }
 
     fn status(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) ?Action {
-        ui.div(c).wFull().h(1).bg(palette.hairline).end();
         const row = ui.div(c).row().wFull().h(27).px(4).gap(4).itemsCenter();
         defer row.end();
         const rendered = p.editor.mode == .preview;
@@ -269,16 +260,12 @@ pub const Page = struct {
             p.editor.toggle(.preview);
             if (p.editor.mode == .preview) c.focus = p.editor.live.field.last_id;
         }
-        var action: ?Action = null;
-        if (statusButton(c, roles, "打开笔记", "打开", false) and !blocked) action = .open;
-        if (statusButton(c, roles, "保存笔记", "保存", false) and !blocked) action = .save;
-        if (statusButton(c, roles, "另存为笔记", "另存为", false) and !blocked) action = .save_as;
         const info = ui.div(c).grow().clip();
         const name = if (p.state.path) |path| std.fs.path.basename(path) else "未命名.md";
         ui.text(c, if (p.state.isDirty()) c.print("{s} · 未保存", .{name}) else name, .{ .size = 11.5, .color = palette.ink_faint, .truncate = .ellipsis });
         info.end();
         p.editor.statusInfo(c, palette, width);
-        return action;
+        return null;
     }
 
     fn confirm(p: *Page, c: *ui.Context, roles: Roles, next: Action) bool {
