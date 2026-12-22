@@ -11,6 +11,7 @@ pub fn main(init: std.process.Init) !void {
         .title = "Zig Desk · 平台探针",
         .visible = false,
         .title_bar = .hidden,
+        .hide_caption_buttons = true, // The probe draws its own controls.
         .width = 560,
         .height = 480,
         .min_width = 320,

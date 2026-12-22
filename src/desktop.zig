@@ -60,6 +60,7 @@ pub fn main(init: std.process.Init) !void {
         .min_width = 320,
         .min_height = 480,
         .title_bar = .hidden,
+        .hide_caption_buttons = true, // The launcher draws its own controls.
         .content = .{ .view = launcher.nativeView() },
         .on_close = launcher.onClose(),
         .should_close = launcher.shouldClose(),
