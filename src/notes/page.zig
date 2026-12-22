@@ -200,14 +200,14 @@ pub const Page = struct {
 
     fn drawSidebar(_: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette) void {
         const sidebar = ui.div(c).column().w(250).hFull().border(roles.border_muted).bg(palette.paper_raised);
-        const header = ui.div(c).row().wFull().h(38).px(14).gap(12).itemsCenter();
+        const header = ui.div(c).row().wFull().h(44).px(16).gap(14).itemsCenter();
         for ([_]struct { label: []const u8, icon: []const u8 }{
             .{ .label = "新建笔记", .icon = "file-plus" },
             .{ .label = "新建文件夹", .icon = "folder-plus" },
             .{ .label = "排序笔记", .icon = "list-ordered" },
             .{ .label = "显示收藏笔记", .icon = "star" },
             .{ .label = "搜索笔记", .icon = "search" },
-        }) |item| _ = control(c, roles, .{ .label = item.label, .icon = item.icon, .w = 28, .h = 28 });
+        }) |item| _ = control(c, roles, .{ .label = item.label, .icon = item.icon, .w = 25, .h = 25 });
         header.end();
         const list = ui.div(c).column().grow();
         const item = ui.div(c).row().wFull().h(30).px(12).gap(6).itemsCenter().bg(palette.chrome_hover).rounded(5).clip();
@@ -218,6 +218,10 @@ pub const Page = struct {
         name.end();
         ui.icon(c, "more-horizontal", .{ .size = 14, .color = palette.ink_faint });
         list.end();
+        const footer_actions = ui.div(c).row().wFull().h(30).px(14).gap(12).itemsCenter();
+        _ = control(c, roles, .{ .label = "显示收藏笔记", .icon = "star", .w = 25, .h = 25 });
+        _ = control(c, roles, .{ .label = "搜索笔记", .icon = "search", .w = 25, .h = 25 });
+        footer_actions.end();
         const footer = ui.div(c).row().wFull().h(42).itemsCenter().justifyCenter();
         const hint = ui.div(c).row().h(28).px(8).gap(5).itemsCenter().rounded(6).bg(palette.paper).border(palette.hairline);
         ui.icon(c, "file-text", .{ .size = 13, .color = palette.ink_faint });
@@ -231,7 +235,7 @@ pub const Page = struct {
         const shell = ui.div(c).row().wFull().grow().clip();
         defer shell.end();
         const sidebar = ui.div(c).column().w(250).hFull().border(roles.border_muted).bg(palette.paper_raised);
-        const header = ui.div(c).row().wFull().h(38).px(14).gap(12).itemsCenter();
+        const header = ui.div(c).row().wFull().h(44).px(16).gap(14).itemsCenter();
         var intent: ?Action = null;
         for ([_]struct { label: []const u8, icon: []const u8, action: ?Action }{
             .{ .label = "新建笔记", .icon = "file-plus", .action = .new },
