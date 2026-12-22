@@ -5,23 +5,23 @@ const native = design.native;
 const ui = native.ui;
 const Roles = design.theme.Roles;
 const control = @import("../launcher_controls.zig").control;
-const Editor = @import("editor_view.zig").Editor;
+const Editor = @import("zig_kit_note_editor").Editor;
+const Target = @import("zig_kit_note").Target;
 const State = @import("state.zig").State;
 const extensions = [_][]const u8{ "md", "markdown", "txt" };
 
-pub const Action = enum { open, save, save_as, close_tab, close_window };
-const Job = struct { action: Action, decision: enum { clean, save, discard } = .clean };
+pub const Action = enum { open, save, save_as, close_tab, close_window, pick_image };
+const Job = struct { action: Action, decision: enum { clean, save, discard } = .clean, image: ?Target = null };
 
 pub const Page = struct {
     state: State = .{},
     editor: Editor = .{},
-    editing_source: bool = false,
     confirmation: ?Action = null,
     pending: ?Job = null,
     notice: []const u8 = "",
 
     pub fn deinit(p: *Page) void {
-        p.editor.field.deinit();
+        p.editor.deinit();
         p.state.deinit();
     }
 
@@ -32,18 +32,30 @@ pub const Page = struct {
             return;
         };
         p.notice = "";
-        p.editing_source = true;
+        p.bindDocument();
+        p.editor.live.activate(0);
+    }
+
+    fn bindDocument(p: *Page) void {
+        p.editor.deinit();
+        p.editor.placeholder = "Markdown 正文";
+        p.editor.bind(if (p.state.document) |*doc| doc else null);
+    }
+
+    pub fn composing(p: *const Page) bool {
+        return p.editor.live.composing or p.editor.native_composing;
     }
 
     /// Returns true when the host must enqueue dispatch, after the view returns.
     pub fn request(p: *Page, action: Action) bool {
-        if (p.pending != null or p.confirmation != null or p.editor.composing) return false;
+        if (p.pending != null or p.confirmation != null or p.composing()) return false;
         switch (action) {
             .open, .close_tab, .close_window => if (p.state.isDirty()) {
                 p.confirmation = action;
                 return false;
             },
             .save, .save_as => if (p.state.document == null) return false,
+            .pick_image => return false,
         }
         p.pending = .{ .action = action };
         return true;
@@ -59,9 +71,11 @@ pub const Page = struct {
         const job = p.pending orelse return null;
         defer {
             p.pending = null;
-            // The pending view omits the field, so the window can clear its focus.
-            if (p.editing_source and p.state.document != null and p.confirmation == null)
-                p.editor.field.focus();
+            if (p.state.document != null and p.confirmation == null and job.action != .pick_image) {
+                if (p.editor.mode == .preview) {
+                    if (p.editor.live.caret != null) p.editor.live.field.focus();
+                } else p.editor.source_field.focus();
+            }
         }
         p.notice = "";
         const result = p.perform(job) catch |err| {
@@ -92,13 +106,25 @@ pub const Page = struct {
                 })) orelse return false;
                 if (paths.len == 0) return false;
                 if (job.decision == .discard) try p.state.openDiscarding(paths[0]) else try p.state.open(paths[0]);
-                p.editing_source = false;
+                p.bindDocument();
+                if (p.editor.text().len == 0) p.editor.live.activate(0);
             },
             .save, .save_as => return p.save(arena, job.action == .save_as),
+            .pick_image => {
+                const target = job.image orelse return false;
+                const paths = (try native.dialog.open(arena, .{
+                    .title = "选择图片",
+                    .button = "选择",
+                    .extensions = &.{ "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp" },
+                })) orelse return false;
+                if (paths.len == 0) return false;
+                p.editor.acceptImage(target, paths[0]);
+                p.editor.link_dialog.address.focus();
+            },
             .close_tab, .close_window => {
+                p.editor.bind(null);
                 if (job.decision == .discard) p.state.discard() else try p.state.close();
-                p.editor.field.deinit();
-                p.editor = .{};
+                p.editor.deinit();
             },
         }
         return true;
@@ -123,90 +149,89 @@ pub const Page = struct {
         return true;
     }
 
-    pub fn content(p: *Page, c: *ui.Context, roles: Roles) bool {
-        const pane = ui.div(c).column().grow().hFull().p(16).gap(8).clip();
+    pub fn content(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) bool {
+        const pane = ui.div(c).column().grow().hFull().bg(palette.paper).clip();
         defer pane.end();
-        var action: ?Action = null;
-        const blocked = p.pending != null or p.confirmation != null;
-        {
-            const bar = ui.div(c).row().wFull().wrapRows(4).itemsCenter().gap(6);
-            defer bar.end();
-            if (!blocked) {
-                if (button(c, roles, "打开笔记")) action = .open;
-                if (p.state.document != null) {
-                    if (button(c, roles, "保存笔记")) action = .save;
-                    if (button(c, roles, "另存为笔记")) action = .save_as;
-                    if (button(c, roles, if (p.editing_source) "预览 Markdown" else "编辑源码") and !p.editor.composing) {
-                        p.editing_source = !p.editing_source;
-                        if (p.editing_source) p.editor.field.focus();
-                    }
-                }
-            }
-            if (p.state.document != null) {
-                const name = if (p.state.path) |path| std.fs.path.basename(path) else "未命名.md";
-                ui.text(c, c.print("{s}{s}", .{ name, if (p.state.isDirty()) " · 未保存" else "" }), .{
-                    .color = roles.text_muted,
-                    .truncate = .ellipsis,
-                });
-            }
-        }
         if (p.notice.len != 0) ui.text(c, p.notice, .{ .color = roles.danger, .wrap = true });
-        if (p.confirmation) |next| {
-            ui.text(c, "笔记有未保存的更改。", .{ .wrap = true });
-            if (p.pending == null) {
-                const choices = ui.div(c).row().wFull().wrapRows(4).gap(6);
-                defer choices.end();
-                if (button(c, roles, "保存并继续")) p.pending = .{ .action = next, .decision = .save };
-                if (button(c, roles, "放弃更改")) p.pending = .{ .action = next, .decision = .discard };
-                if (button(c, roles, "取消") or c.shortcut(.{ .key = ui.Shortcut.escape })) {
-                    p.confirmation = null;
-                    p.editor.field.focus();
-                    c.changed = true;
-                }
-                return p.pending != null;
+        if (p.confirmation) |next| return p.confirm(c, roles, next);
+        if (p.pending != null and p.pending.?.action != .pick_image) return false;
+
+        var action: ?Action = null;
+        if (p.state.document) |*doc| {
+            p.editor.bind(doc);
+            p.editor.before(c);
+            p.editor.toolbarView(c, palette);
+            {
+                ui.keyInt(c, doc.target().identity.generation);
+                const body = ui.div(c).column().wFull().grow().clip();
+                defer body.end();
+                p.editor.draw(c, palette, width);
             }
-            return false;
-        }
-        if (blocked) return false;
-        if (!p.editor.composing and c.input.ops.len == 0) {
+            p.editor.overlays(c, palette);
+            if (p.editor.notice.len != 0) ui.text(c, p.editor.notice, .{ .color = roles.danger, .wrap = true });
+            if (p.pending == null) if (p.editor.takeImageRequest()) |target| {
+                p.pending = .{ .action = .pick_image, .image = target };
+                return true;
+            };
+            action = p.status(c, roles, palette, width);
+        } else if (button(c, roles, "打开笔记")) action = .open;
+        if (!p.editor.popupOpen() and !p.editor.inputComposing(c) and c.input.ops.len == 0) {
             if (c.shortcut(.{ .ctrl = true, .key = 'o' })) action = .open;
             if (c.shortcut(.{ .ctrl = true, .key = 's' })) action = .save;
             if (c.shortcut(.{ .ctrl = true, .shift = true, .key = 's' })) action = .save_as;
         }
-        if (p.state.document) |*doc| {
-            if (p.editing_source) {
-                const lines: u16 = @intFromFloat(std.math.clamp(@floor((c.size.h - c.title_bar_height - 96) / 23), 3, 4096));
-                p.editor.draw(c, doc, lines) catch {
-                    p.notice = "无法提交编辑，正文已保留。";
-                };
-            } else {
-                const preview = ui.div(c).column().wFull().grow().scrollY().clip();
-                defer preview.end();
-                drawPreview(c, roles, doc.text());
-            }
-        }
         return if (action) |intent| p.request(intent) else false;
+    }
+
+    fn status(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) ?Action {
+        ui.div(c).wFull().h(1).bg(palette.hairline).end();
+        const row = ui.div(c).row().wFull().h(27).px(4).gap(4).itemsCenter();
+        defer row.end();
+        const rendered = p.editor.mode == .preview;
+        const blocked = p.editor.popupOpen() or p.editor.inputComposing(c);
+        if (statusButton(c, roles, if (rendered) "编辑源码" else "所见即所得", "</>", !rendered) and !blocked) {
+            p.editor.toggle(.preview);
+            if (p.editor.mode == .preview) c.focus = p.editor.live.field.last_id;
+        }
+        var action: ?Action = null;
+        if (statusButton(c, roles, "打开笔记", "打开", false) and !blocked) action = .open;
+        if (statusButton(c, roles, "保存笔记", "保存", false) and !blocked) action = .save;
+        if (statusButton(c, roles, "另存为笔记", "另存为", false) and !blocked) action = .save_as;
+        const info = ui.div(c).grow().clip();
+        const name = if (p.state.path) |path| std.fs.path.basename(path) else "未命名.md";
+        ui.text(c, if (p.state.isDirty()) c.print("{s} · 未保存", .{name}) else name, .{ .size = 11.5, .color = palette.ink_faint, .truncate = .ellipsis });
+        info.end();
+        p.editor.statusInfo(c, palette, width);
+        return action;
+    }
+
+    fn confirm(p: *Page, c: *ui.Context, roles: Roles, next: Action) bool {
+        ui.text(c, "笔记有未保存的更改。", .{ .wrap = true });
+        if (p.pending != null) return false;
+        const choices = ui.div(c).row().wFull().wrapRows(4).gap(6);
+        defer choices.end();
+        if (button(c, roles, "保存并继续")) p.pending = .{ .action = next, .decision = .save };
+        if (button(c, roles, "放弃更改")) p.pending = .{ .action = next, .decision = .discard };
+        if (button(c, roles, "取消") or c.shortcut(.{ .key = ui.Shortcut.escape })) {
+            p.confirmation = null;
+            p.editor.focus(c);
+            c.changed = true;
+        }
+        return p.pending != null;
     }
 };
 
-fn drawPreview(c: *ui.Context, roles: Roles, text: []const u8) void {
-    // The native renderer lays out one rich-text node; bound its per-frame work.
-    const limit = 64 * 1024;
-    const end = if (text.len > limit)
-        std.mem.lastIndexOfScalar(u8, text[0..limit], '\n') orelse
-            @import("zig_kit_note").position.floor(text, limit)
-    else
-        text.len;
-    ui.markdown.view(c, text[0..end], .{
-        .color = roles.text_default,
-        .size = 16,
-        .line_height = 25,
-        .wrap = true,
-    }, .{ .code_background = roles.control_hover });
-    if (end != text.len) ui.text(c, "预览仅显示开头，完整内容可在源码中查看。", .{
-        .color = roles.text_muted,
-        .wrap = true,
-    });
+fn statusButton(c: *ui.Context, roles: Roles, label: []const u8, text: []const u8, selected: bool) bool {
+    ui.key(c, text);
+    const box = ui.div(c).h(24).px(6).center().rounded(4).control().tooltip(label, .{});
+    defer box.end();
+    const hit = c.interact(box.index, .{ .focusable = true });
+    ui.access.describe(c, box.index, .{ .role = .button, .label = label, .selected = selected });
+    if (hit.hovered or selected) _ = box.bg(roles.control_hover);
+    if (hit.focused) _ = box.border(roles.accent);
+    ui.text(c, text, .{ .size = 11.5, .color = if (selected) roles.accent else roles.text_muted });
+    if (hit.clicked) c.changed = true;
+    return hit.clicked;
 }
 
 fn button(c: *ui.Context, roles: Roles, label: []const u8) bool {

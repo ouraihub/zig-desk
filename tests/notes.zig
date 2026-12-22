@@ -17,7 +17,7 @@ test "notes edit preserves CRLF and provisional text stays out of shared history
     try t.clickControl("打开启动台", .button);
     try t.clickControl("笔记", .button);
     try eq("前\r\n", launcher.notes.state.document.?.text());
-    try t.clickControl("Markdown 正文", .text_field);
+    try t.clickControl("编辑源码", .button);
     t.textOps(&.{.{ .command = .move_doc_end }});
     t.key(.enter);
     try eq("前\r\n\r\n", launcher.notes.state.document.?.text());
@@ -30,11 +30,14 @@ test "notes edit preserves CRLF and provisional text stays out of shared history
     try expect(t.shortcut(.{ .ctrl = true, .key = 'y' }));
     try eq("前\r\n\r\n雨", launcher.notes.state.document.?.text());
     t.typeText("\r\n## 标题\r\n- 列表\r\n```js\r\nconst n = 1\r\n```\r\n");
-    try t.clickControl("预览 Markdown", .button);
-    try expect(t.containsText("标题\n• 列表\nconst n = 1"));
+    try t.clickControl("所见即所得", .button);
+    try t.clickText("前");
+    try expect(t.shortcut(.{ .ctrl = true, .key = 'z' }));
+    try eq("前\r\n\r\n雨", launcher.notes.state.document.?.text());
+    try expect(t.shortcut(.{ .ctrl = true, .key = 'y' }));
+    try expect(t.hasText("标题"));
+    try expect(t.containsText("const n = 1"));
     try expect(!t.containsText("```js"));
-    try t.clickControl("编辑源码", .button);
-    _ = try t.expectControlRole("Markdown 正文", .text_field);
     try t.clickControl("关闭笔记", .button);
     try expect(launcher.notes.confirmation == .close_tab);
     try t.clickControl("取消", .button);

@@ -23,6 +23,28 @@ const chat = @import("chat/controller.zig");
 const NotesPage = @import("notes/page.zig").Page;
 const apps = [_]Page{ .chat, .work, .notes, .knowledge, .translation };
 
+fn notePalette(appearance: design.theme.Appearance, system_dark: bool, roles: Roles) design.yoru.Palette {
+    const preset = appearance.activePreset(system_dark);
+    const id: design.yoru.Id = design.theme.yoruId(preset) orelse if (roles.dark) .mo else .xuan;
+    var palette = design.yoru.get(id).*;
+    palette.paper = roles.workspace_bg;
+    palette.paper_raised = roles.elevated_bg;
+    palette.chrome = roles.header_bg;
+    palette.chrome_hover = roles.control_hover;
+    palette.ink = roles.text_default;
+    palette.ink_soft = roles.text_muted;
+    palette.ink_faint = roles.text_subtle;
+    palette.hairline = roles.border_muted;
+    palette.hairline_strong = roles.border_strong;
+    if (appearance.accent != null or appearance.styles.accent != null or design.theme.yoruId(preset) == null) {
+        palette.accent = roles.accent;
+        palette.accent_ink = design.theme.onAccent(roles.accent);
+        palette.accent_soft = roles.accent.mix(roles.workspace_bg, 0.85);
+        palette.selection = roles.accent.alpha(0.22);
+    }
+    return palette;
+}
+
 pub const Launcher = struct {
     tabs: [apps.len + 1]Page = @splat(.launchpad),
     count: usize = 1,
@@ -73,14 +95,14 @@ pub const Launcher = struct {
         return .{ .ctx = l, .func = canClose };
     }
 
-    fn canClose(ctx: *anyopaque, _: *design.native.Window) bool {
+    fn canClose(ctx: *anyopaque, closing: *design.native.Window) bool {
         const l: *Launcher = @ptrCast(@alignCast(ctx));
-        if (l.notes.pending != null or l.notes.editor.composing) return false;
+        if (l.notes.pending != null or l.notes.composing() or @import("zig_kit_note_editor").nativeComposing(closing)) return false;
         if (l.notes.state.isDirty()) {
             if (l.index(.notes)) |i| l.active = i;
             l.settings = false;
             _ = l.notes.request(.close_window);
-            if (l.window) |window| window.redraw();
+            closing.redraw();
             return false;
         }
         if (l.chat_state.media_job != null) {
@@ -148,7 +170,7 @@ pub const Launcher = struct {
 
     pub fn closeTab(l: *Launcher, i: usize) void {
         if (l.tabs[i] == .notes) {
-            if (l.notes.pending != null or l.notes.editor.composing) return;
+            if (l.notes.pending != null or l.notes.composing()) return;
             l.notes.state.close() catch {
                 l.active = i;
                 l.settings = false;
@@ -156,8 +178,7 @@ pub const Launcher = struct {
                 return;
             };
             l.notes.confirmation = null;
-            l.notes.editor.field.deinit();
-            l.notes.editor = .{};
+            l.notes.editor.deinit();
             l.notes.notice = "";
         }
         if (l.tabs[i] == .chat) {
@@ -186,10 +207,13 @@ pub const Launcher = struct {
         c.theme = roles.native();
         const narrow = c.size.w < tokens.size.narrow;
         const search_modal = l.settings and l.settings_panel.showsSearch() and l.search_settings.modal != null;
-        const modal = search_modal or (l.settings and l.settings_panel.showsModels() and l.models.hasDialog());
+        const note_modal = !l.settings and l.tabs[l.active] == .notes and l.notes.editor.diagram_dialog.open;
+        l.notes.editor.native_composing = @import("zig_kit_note_editor").nativeComposing(l.window);
+        const modal = note_modal or search_modal or (l.settings and l.settings_panel.showsModels() and l.models.hasDialog());
         const input, const focus = .{ c.input, c.focus };
         if (modal) {
             c.input.clearEdges();
+            if (note_modal) c.input.down = false;
             c.focus = 0;
         } else if (l.models.restore_focus) |id| {
             c.focus = id;
@@ -202,7 +226,9 @@ pub const Launcher = struct {
             c.input = input;
             c.focus = focus;
             c.focusable_ids.clearRetainingCapacity();
-            if (search_modal) {
+            if (note_modal) {
+                l.notes.editor.drawDiagram(c, &notePalette(l.appearance, system_dark, roles));
+            } else if (search_modal) {
                 if (search_view.dialog(&l.search_settings, c, roles)) |intent| l.requestSearchAction(intent);
             } else {
                 const left = Settings.contentLeft(narrow);
@@ -264,7 +290,10 @@ pub const Launcher = struct {
                 return;
             }
             if (l.tabs[l.active] == .notes) {
-                if (l.notes.content(c, roles)) l.queueNote();
+                const palette = notePalette(l.appearance, system_dark, roles);
+                l.notes.editor.code_colors = if (l.appearance.code_theme == .follow) null else design.code_themes.resolve(@backingInt(l.appearance.code_theme), &palette);
+                if (l.notes.content(c, roles, &palette, width)) l.queueNote();
+                if (!note_modal and l.notes.editor.diagram_dialog.open) c.changed = true;
                 return;
             }
             ui.scroll(c, .{

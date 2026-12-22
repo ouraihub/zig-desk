@@ -6,6 +6,7 @@ pub fn build(b: *std.Build) void {
     const kit = b.dependency("zig_kit", .{ .target = target, .optimize = optimize, .transport = true });
     const http = kit.module("zig_kit_http");
     const design = kit.module("zig_kit_design");
+    const note_editor = kit.module("zig_kit_note_editor");
     const nanoui = design.import_table.get("nanoui").?;
     const support = kit.module("zig_kit_support");
     const provider_presets = kit.module("zig_kit_provider_presets");
@@ -70,6 +71,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "zig_kit_support", .module = support },
             .{ .name = "zig_kit_model_discovery", .module = kit.module("zig_kit_model_discovery") },
             .{ .name = "zig_kit_note", .module = kit.module("zig_kit_note") },
+            .{ .name = "zig_kit_note_editor", .module = note_editor },
             .{ .name = "zig_kit_ai", .module = kit.module("zig_kit_ai") },
             .{ .name = "zig_kit_ai_ui", .module = kit.module("zig_kit_ai_ui") },
             .{ .name = "store", .module = store },
