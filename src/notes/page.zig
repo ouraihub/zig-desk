@@ -8,7 +8,11 @@ const control = @import("../launcher_controls.zig").control;
 const Editor = @import("zig_kit_note_editor").Editor;
 const Target = @import("zig_kit_note").Target;
 const State = @import("state.zig").State;
+const Icon = @import("icons.zig").Icon;
+const kit = native.kit;
 const extensions = [_][]const u8{ "md", "markdown", "txt" };
+const workspace_inset = 4;
+const sidebar_width = 250;
 
 pub const Action = enum { new, open, save, save_as, close_tab, close_window, pick_image };
 const Job = struct { action: Action, decision: enum { clean, save, discard } = .clean, image: ?Target = null };
@@ -19,6 +23,8 @@ pub const Page = struct {
     confirmation: ?Action = null,
     pending: ?Job = null,
     notice: []const u8 = "",
+    sidebar_hidden: bool = false,
+    menu_open: bool = false,
 
     pub fn deinit(p: *Page) void {
         p.editor.deinit();
@@ -28,6 +34,7 @@ pub const Page = struct {
     /// Opening the notes app starts with an empty library, not an implicit document.
     pub fn begin(p: *Page) void {
         p.notice = "";
+        p.menu_open = false;
         p.editor.bind(null);
     }
 
@@ -150,47 +157,23 @@ pub const Page = struct {
     }
 
     pub fn content(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) bool {
-        const pane = ui.div(c).column().grow().hFull().bg(palette.paper).clip();
+        const margin = ui.div(c).column().grow().hFull().p(workspace_inset);
+        defer margin.end();
+        const pane = ui.div(c).column().sizeFull().rounded(10).border(palette.hairline)
+            .bg(palette.paper).clip();
         defer pane.end();
         if (p.notice.len != 0) ui.text(c, p.notice, .{ .color = roles.danger, .wrap = true });
         if (p.confirmation) |next| return p.confirm(c, roles, next);
         if (p.pending != null and p.pending.?.action != .pick_image) return false;
 
-        var action: ?Action = null;
-        if (p.state.document) |*doc| {
-            p.editor.bind(doc);
-            if (p.editor.live.caret == null) p.editor.live.activate(0);
-            const workspace = ui.div(c).row().wFull().grow().clip();
-            p.drawSidebar(c, roles, palette);
-            const editor = ui.div(c).column().grow().hFull().clip();
-            const title = ui.div(c).row().wFull().h(44).px(18).itemsCenter().border(palette.hairline);
-            ui.icon(c, "doc.text", .{ .size = 15, .color = palette.ink_soft });
-            ui.text(c, if (p.state.path) |path| std.fs.path.basename(path) else "无标题笔记", .{ .size = 13, .color = palette.ink });
-            ui.spacer(c);
-            ui.icon(c, "star", .{ .size = 16, .color = palette.ink_faint });
-            ui.icon(c, "more-horizontal", .{ .size = 16, .color = palette.ink_faint });
-            title.end();
-            p.editor.before(c);
-            p.editor.toolbarView(c, palette);
-            ui.keyInt(c, doc.target().identity.generation);
-            const body = ui.div(c).column().wFull().grow().clip();
-            p.editor.draw(c, palette, width - 250);
-            if (p.editor.live.field.last_id != 0 and p.editor.live.field.last_id <= std.math.maxInt(u32))
-                ui.access.describe(c, @intCast(p.editor.live.field.last_id), .{ .role = .text_field, .label = "Markdown 正文" });
-            body.end();
-            p.editor.overlays(c, palette);
-            if (p.editor.notice.len != 0) ui.text(c, p.editor.notice, .{ .color = roles.danger, .wrap = true });
-            editor.end();
-            workspace.end();
-            if (p.pending == null) if (p.editor.takeImageRequest()) |target| {
-                p.pending = .{ .action = .pick_image, .image = target };
-                return true;
-            };
-            action = p.status(c, roles, palette, width - 250);
-        } else {
-            action = p.empty(c, roles, palette, width);
-        }
-        if (!p.editor.popupOpen() and !p.editor.inputComposing(c) and c.input.ops.len == 0) {
+        const blocked = p.editor.popupOpen() or p.editor.inputComposing(c);
+        var action = p.workspace(c, roles, palette, width - 2 * workspace_inset, blocked);
+        if (p.pending == null) if (p.editor.takeImageRequest()) |target| {
+            p.pending = .{ .action = .pick_image, .image = target };
+            return true;
+        };
+        if (blocked or p.editor.popupOpen() or p.editor.inputComposing(c)) return false;
+        if (c.input.ops.len == 0) {
             if (c.shortcut(.{ .ctrl = true, .key = 'o' })) action = .open;
             if (c.shortcut(.{ .ctrl = true, .key = 's' })) action = .save;
             if (c.shortcut(.{ .ctrl = true, .shift = true, .key = 's' })) action = .save_as;
@@ -198,76 +181,124 @@ pub const Page = struct {
         return if (action) |intent| p.request(intent) else false;
     }
 
-    fn drawSidebar(_: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette) void {
-        const sidebar = ui.div(c).column().w(250).hFull().border(roles.border_muted).bg(palette.paper_raised);
-        const header = ui.div(c).row().wFull().h(44).px(16).gap(14).itemsCenter();
-        for ([_]struct { label: []const u8, icon: []const u8 }{
-            .{ .label = "新建笔记", .icon = "file-plus" },
-            .{ .label = "新建文件夹", .icon = "folder-plus" },
-            .{ .label = "排序笔记", .icon = "list-ordered" },
-            .{ .label = "显示收藏笔记", .icon = "star" },
-            .{ .label = "搜索笔记", .icon = "search" },
-        }) |item| _ = control(c, roles, .{ .label = item.label, .icon = item.icon, .w = 25, .h = 25 });
-        header.end();
-        const list = ui.div(c).column().grow();
-        const item = ui.div(c).row().wFull().h(30).px(12).gap(6).itemsCenter().bg(palette.chrome_hover).rounded(5).clip();
-        defer item.end();
-        ui.icon(c, "doc.text", .{ .size = 14, .color = palette.accent });
-        const name = ui.div(c).grow().clip();
-        ui.text(c, "无标题笔记", .{ .size = 12, .color = palette.ink, .truncate = .ellipsis });
-        name.end();
-        ui.icon(c, "more-horizontal", .{ .size = 14, .color = palette.ink_faint });
-        list.end();
-        const footer = ui.div(c).row().wFull().h(42).itemsCenter().justifyCenter();
-        const hint = ui.div(c).row().h(28).px(8).gap(5).itemsCenter().rounded(6).bg(palette.paper).border(palette.hairline);
-        ui.icon(c, "file-text", .{ .size = 13, .color = palette.ink_faint });
-        ui.text(c, "拖拽 .md 文件或目录到此处导入", .{ .size = 11.5, .color = palette.ink_faint });
-        hint.end();
-        footer.end();
-        sidebar.end();
+    fn workspace(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32, blocked: bool) ?Action {
+        const row = ui.div(c).row().wFull().grow().clip();
+        defer row.end();
+        var action: ?Action = null;
+        const show_sidebar = !p.sidebar_hidden;
+        const list_width = @min(sidebar_width, @floor(width * 0.49));
+        if (show_sidebar) {
+            action = p.drawSidebar(c, roles, palette, list_width, blocked);
+            ui.div(c).w(1).hFull().bg(palette.hairline).end();
+        }
+        const main = ui.div(c).column().grow().hFull().clip();
+        defer main.end();
+        if (p.header(c, roles, palette, blocked)) |intent| action = intent;
+        if (p.state.document) |*doc| {
+            p.editor.bind(doc);
+            const editor_width = width - if (show_sidebar) list_width + 1 else 0;
+            p.editor.before(c);
+            p.editor.toolbarView(c, palette);
+            {
+                ui.keyInt(c, doc.target().identity.generation);
+                const body = ui.div(c).column().wFull().grow().clip();
+                defer body.end();
+                p.editor.draw(c, palette, editor_width);
+            }
+            p.editor.overlays(c, palette);
+            if (p.editor.notice.len != 0) ui.text(c, p.editor.notice, .{ .color = roles.danger, .wrap = true });
+            p.status(c, roles, palette, editor_width);
+        } else {
+            const empty = ui.div(c).column().wFull().grow().center().gap(12);
+            defer empty.end();
+            Icon.empty.draw(c, 64, palette.ink_faint);
+            ui.text(c, "暂无笔记", .{ .size = 14, .color = palette.ink_soft });
+            ui.key(c, "empty-new-note");
+            if (kit.button(c, "新建笔记", .{ .size = .sm }).clicked) action = .new;
+        }
+        return action;
     }
 
-    fn empty(_: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) ?Action {
-        const shell = ui.div(c).row().wFull().grow().clip();
-        defer shell.end();
-        const sidebar = ui.div(c).column().w(250).hFull().border(roles.border_muted).bg(palette.paper_raised);
-        const header = ui.div(c).row().wFull().h(44).px(16).gap(14).itemsCenter();
-        var intent: ?Action = null;
-        for ([_]struct { label: []const u8, icon: []const u8, action: ?Action }{
-            .{ .label = "新建笔记", .icon = "file-plus", .action = .new },
-            .{ .label = "新建文件夹", .icon = "folder-plus", .action = null },
-            .{ .label = "排序笔记", .icon = "list-ordered", .action = null },
-            .{ .label = "显示收藏笔记", .icon = "star", .action = null },
-            .{ .label = "搜索笔记", .icon = "search", .action = null },
-        }) |item| {
-            if (control(c, roles, .{ .label = item.label, .icon = item.icon, .w = 25, .h = 25 })) {
-                if (item.action) |action| intent = action;
+    fn header(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, blocked: bool) ?Action {
+        const bar = ui.div(c).row().wFull().h(43).px(12).gap(8).itemsCenter();
+        const toggle = iconButton(c, roles, .sidebar, if (p.sidebar_hidden) "展开笔记侧栏" else "收起笔记侧栏", !blocked);
+        if (toggle.clicked) p.sidebar_hidden = !p.sidebar_hidden;
+        if (p.state.document != null) {
+            const name = ui.div(c).grow().clip();
+            ui.text(c, p.title(), .{ .size = 13, .truncate = .ellipsis });
+            name.end();
+        } else ui.spacer(c);
+        const more = iconButton(c, roles, .more, "笔记菜单", !blocked);
+        if (more.clicked) p.menu_open = !p.menu_open;
+        bar.end();
+        ui.div(c).wFull().h(1).bg(palette.hairline).end();
+        const items = [_]kit.MenuItem{
+            .{ .label = "打开笔记", .shortcut = "Ctrl+O" },
+            .{ .label = "保存笔记", .shortcut = "Ctrl+S" },
+            .{ .label = "另存为笔记", .shortcut = "Ctrl+Shift+S" },
+        };
+        if (blocked) p.menu_open = false;
+        const count: usize = if (p.state.document == null) 1 else items.len;
+        const choice = kit.menu(c, "note-actions", &p.menu_open, more.rect, items[0..count], .{
+            .placement = .bottom_end,
+        }) orelse return null;
+        return ([_]Action{ .open, .save, .save_as })[choice];
+    }
+
+    fn title(p: *const Page) []const u8 {
+        return if (p.state.path) |path| std.fs.path.basename(path) else "无标题笔记";
+    }
+
+    fn drawSidebar(p: *const Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32, blocked: bool) ?Action {
+        const sidebar = ui.div(c).column().w(width).hFull().clip();
+        defer sidebar.end();
+        var action: ?Action = null;
+        {
+            const bar = ui.div(c).row().wFull().h(43).center().gap(2);
+            defer bar.end();
+            if (iconButton(c, roles, .new_note, "新建文件", !blocked).clicked) action = .new;
+            _ = iconButton(c, roles, .new_folder, "新建文件夹", false);
+            _ = iconButton(c, roles, .sort, "排序", false);
+            _ = iconButton(c, roles, .star, "显示收藏的笔记", false);
+            _ = iconButton(c, roles, .search, "搜索", false);
+        }
+        ui.div(c).wFull().h(1).bg(palette.hairline).end();
+        {
+            const list = ui.div(c).column().wFull().grow();
+            defer list.end();
+            if (p.state.document == null) {
+                _ = list.center();
+                ui.text(c, "暂无笔记", .{ .size = 12, .color = palette.ink_soft });
+            } else {
+                const item = ui.div(c).row().wFull().h(30).px(12).gap(6).itemsCenter()
+                    .bg(palette.chrome_hover).rounded(5).clip();
+                defer item.end();
+                ui.icon(c, "doc.text", .{ .size = 14, .color = palette.accent });
+                const name = ui.div(c).grow().clip();
+                defer name.end();
+                ui.text(c, p.title(), .{ .size = 12, .color = palette.ink, .truncate = .ellipsis });
             }
         }
-        header.end();
-        const empty_list = ui.div(c).column().wFull().grow().center();
-        ui.text(c, "暂无笔记", .{ .size = 12, .color = palette.ink_soft });
-        empty_list.end();
-        const footer = ui.div(c).row().wFull().h(42).itemsCenter().justifyCenter();
-        const hint = ui.div(c).row().h(28).px(8).gap(5).itemsCenter().rounded(6).bg(palette.paper).border(palette.hairline);
-        ui.icon(c, "file-text", .{ .size = 13, .color = palette.ink_faint });
-        ui.text(c, "拖拽 .md 文件或目录到此处导入", .{ .size = 11.5, .color = palette.ink_faint });
-        hint.end();
-        footer.end();
-        sidebar.end();
-
-        const main = ui.div(c).column().grow().hFull().clip();
-        const main_header = ui.div(c).row().wFull().h(44).px(18).itemsCenter().border(palette.hairline);
-        ui.icon(c, "panel-left", .{ .size = 15, .color = palette.ink_soft });
-        ui.spacer(c);
-        ui.icon(c, "more-horizontal", .{ .size = 16, .color = palette.ink_faint });
-        main_header.end();
-        main.end();
-        _ = width;
-        return intent;
+        const footer = ui.div(c).row().wFull().h(48).px(12).itemsCenter();
+        defer footer.end();
+        ui.key(c, "notes-import");
+        const import_button = ui.div(c).row().h(28).maxW(width - 24).px(4).gap(8)
+            .itemsCenter().rounded(6).border(palette.hairline).control();
+        defer import_button.end();
+        const hit = c.interact(import_button.index, .{ .focusable = !blocked });
+        ui.access.describe(c, import_button.index, .{ .role = .button, .label = "导入笔记", .enabled = !blocked });
+        if (!blocked and hit.hovered) _ = import_button.bg(roles.control_hover);
+        if (hit.focus_visible) _ = import_button.border(roles.accent);
+        Icon.new_note.draw(c, 13, palette.ink_soft);
+        ui.text(c, "从此处导入 .md 文件", .{ .size = 12, .color = palette.ink_soft, .truncate = .ellipsis });
+        if (!blocked and hit.clicked) {
+            c.changed = true;
+            action = .open;
+        }
+        return action;
     }
 
-    fn status(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) ?Action {
+    fn status(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) void {
         const row = ui.div(c).row().wFull().h(27).px(4).gap(4).itemsCenter();
         defer row.end();
         const rendered = p.editor.mode == .preview;
@@ -281,7 +312,6 @@ pub const Page = struct {
         ui.text(c, if (p.state.isDirty()) c.print("{s} · 未保存", .{name}) else name, .{ .size = 11.5, .color = palette.ink_faint, .truncate = .ellipsis });
         info.end();
         p.editor.statusInfo(c, palette, width);
-        return null;
     }
 
     fn confirm(p: *Page, c: *ui.Context, roles: Roles, next: Action) bool {
@@ -299,6 +329,20 @@ pub const Page = struct {
         return p.pending != null;
     }
 };
+
+fn iconButton(c: *ui.Context, roles: Roles, icon: Icon, label: []const u8, enabled: bool) ui.Interaction {
+    ui.key(c, @tagName(icon));
+    const box = ui.div(c).size(26, 28).center().rounded(5).control().tooltip(label, .{});
+    defer box.end();
+    const hit = c.interact(box.index, .{ .focusable = enabled });
+    if (!enabled) c.node(box.index).interactive = false;
+    ui.access.describe(c, box.index, .{ .role = .button, .label = label, .enabled = enabled });
+    if (enabled and hit.hovered) _ = box.bg(roles.control_hover);
+    if (enabled and hit.focus_visible) _ = box.border(roles.accent);
+    icon.draw(c, 16, roles.text_muted);
+    if (enabled and hit.clicked) c.changed = true;
+    return hit;
+}
 
 fn statusButton(c: *ui.Context, roles: Roles, label: []const u8, text: []const u8, selected: bool) bool {
     ui.key(c, text);
