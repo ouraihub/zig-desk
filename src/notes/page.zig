@@ -10,7 +10,7 @@ const Target = @import("zig_kit_note").Target;
 const State = @import("state.zig").State;
 const extensions = [_][]const u8{ "md", "markdown", "txt" };
 
-pub const Action = enum { open, save, save_as, close_tab, close_window, pick_image };
+pub const Action = enum { new, open, save, save_as, close_tab, close_window, pick_image };
 const Job = struct { action: Action, decision: enum { clean, save, discard } = .clean, image: ?Target = null };
 
 pub const Page = struct {
@@ -25,15 +25,10 @@ pub const Page = struct {
         p.state.deinit();
     }
 
-    /// The launcher only calls this for a new tab, never when focusing one.
+    /// Opening the notes app starts with an empty library, not an implicit document.
     pub fn begin(p: *Page) void {
-        p.state.create() catch {
-            p.notice = "无法新建笔记。";
-            return;
-        };
         p.notice = "";
-        p.bindDocument();
-        p.editor.live.activate(0);
+        p.editor.bind(null);
     }
 
     fn bindDocument(p: *Page) void {
@@ -50,7 +45,7 @@ pub const Page = struct {
     pub fn request(p: *Page, action: Action) bool {
         if (p.pending != null or p.confirmation != null or p.composing()) return false;
         switch (action) {
-            .open, .close_tab, .close_window => if (p.state.isDirty()) {
+            .new, .open, .close_tab, .close_window => if (p.state.isDirty()) {
                 p.confirmation = action;
                 return false;
             },
@@ -98,6 +93,11 @@ pub const Page = struct {
         const arena = temp.allocator();
         if (job.decision == .save and !try p.save(arena, false)) return false;
         switch (job.action) {
+            .new => {
+                if (job.decision == .discard) try p.state.createDiscarding() else try p.state.create();
+                p.bindDocument();
+                p.editor.live.activate(0);
+            },
             .open => {
                 const paths = (try native.dialog.open(arena, .{
                     .title = "打开笔记",
@@ -174,13 +174,52 @@ pub const Page = struct {
                 return true;
             };
             action = p.status(c, roles, palette, width);
-        } else if (button(c, roles, "打开笔记")) action = .open;
+        } else {
+            action = p.empty(c, roles, palette, width);
+        }
         if (!p.editor.popupOpen() and !p.editor.inputComposing(c) and c.input.ops.len == 0) {
             if (c.shortcut(.{ .ctrl = true, .key = 'o' })) action = .open;
             if (c.shortcut(.{ .ctrl = true, .key = 's' })) action = .save;
             if (c.shortcut(.{ .ctrl = true, .shift = true, .key = 's' })) action = .save_as;
         }
         return if (action) |intent| p.request(intent) else false;
+    }
+
+    fn empty(_: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) ?Action {
+        const shell = ui.div(c).row().wFull().grow().clip();
+        defer shell.end();
+        const sidebar = ui.div(c).column().w(250).hFull().border(roles.border_muted).bg(palette.paper_raised);
+        defer sidebar.end();
+        const actions = ui.div(c).row().wFull().h(44).px(16).gap(14).itemsCenter();
+        defer actions.end();
+        var intent: ?Action = null;
+        for ([_]struct { label: []const u8, icon: []const u8, action: ?Action }{
+            .{ .label = "新建笔记", .icon = "file-plus", .action = .new },
+            .{ .label = "导入笔记", .icon = "folder-open", .action = .open },
+            .{ .label = "排序笔记", .icon = "arrow-up-arrow-down", .action = null },
+            .{ .label = "收藏笔记", .icon = "star", .action = null },
+            .{ .label = "搜索笔记", .icon = "magnifyingglass", .action = null },
+        }) |item| {
+            if (control(c, roles, .{ .label = item.label, .icon = item.icon, .w = 25, .h = 25 })) {
+                if (item.action) |action| intent = action;
+            }
+        }
+        ui.spacer(c);
+        const empty_list = ui.div(c).center().grow();
+        defer empty_list.end();
+        ui.text(c, "暂无笔记", .{ .size = 12, .color = palette.ink_soft });
+        const import_row = ui.div(c).row().wFull().px(18).pb(14).gap(5).itemsCenter();
+        defer import_row.end();
+        ui.icon(c, "file-plus", .{ .size = 14, .color = palette.ink_faint });
+        ui.text(c, "拖拽 .md 文件或从此处导入", .{ .size = 11.5, .color = palette.ink_faint });
+
+        const main = ui.div(c).column().grow().hFull().itemsCenter().gap(12);
+        defer main.end();
+        ui.icon(c, "archivebox", .{ .size = 42, .color = palette.ink_faint });
+        ui.text(c, "暂无笔记", .{ .size = 14, .color = palette.ink_soft });
+        if (button(c, roles, "新建笔记")) intent = .new;
+        _ = width;
+        return intent;
     }
 
     fn status(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) ?Action {

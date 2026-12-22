@@ -11,7 +11,10 @@ test "notes edit preserves CRLF and provisional text stays out of shared history
     try t.init(std.testing.allocator, launcher.nativeView(), .{ .width = 960, .height = 640 });
     defer t.deinit();
     try t.clickControl("笔记", .button);
-    try expect(t.control("新建笔记") == null);
+    try expect(t.control("新建笔记") != null);
+    try t.clickControl("新建笔记", .button);
+    _ = launcher.notes.dispatch();
+    t.frame();
     try t.clickControl("Markdown 正文", .text_field);
     t.typeText("前\r\n");
     try t.clickControl("打开启动台", .button);
