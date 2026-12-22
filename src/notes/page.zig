@@ -209,6 +209,7 @@ pub const Page = struct {
             .{ .label = "搜索笔记", .icon = "search" },
         }) |item| _ = control(c, roles, .{ .label = item.label, .icon = item.icon, .w = 28, .h = 28 });
         header.end();
+        const list = ui.div(c).column().grow();
         const item = ui.div(c).row().wFull().h(30).px(12).gap(6).itemsCenter().bg(palette.chrome_hover).rounded(5).clip();
         defer item.end();
         ui.icon(c, "doc.text", .{ .size = 14, .color = palette.accent });
@@ -216,6 +217,13 @@ pub const Page = struct {
         ui.text(c, "无标题笔记", .{ .size = 12, .color = palette.ink, .truncate = .ellipsis });
         name.end();
         ui.icon(c, "more-horizontal", .{ .size = 14, .color = palette.ink_faint });
+        list.end();
+        const footer = ui.div(c).row().wFull().h(42).itemsCenter().justifyCenter();
+        const hint = ui.div(c).row().h(28).px(8).gap(5).itemsCenter().rounded(6).bg(palette.paper).border(palette.hairline);
+        ui.icon(c, "file-text", .{ .size = 13, .color = palette.ink_faint });
+        ui.text(c, "拖拽 .md 文件或目录到此处导入", .{ .size = 11.5, .color = palette.ink_faint });
+        hint.end();
+        footer.end();
         sidebar.end();
     }
 
@@ -240,16 +248,22 @@ pub const Page = struct {
         const empty_list = ui.div(c).column().wFull().grow().center();
         ui.text(c, "暂无笔记", .{ .size = 12, .color = palette.ink_soft });
         empty_list.end();
+        const footer = ui.div(c).row().wFull().h(42).itemsCenter().justifyCenter();
+        const hint = ui.div(c).row().h(28).px(8).gap(5).itemsCenter().rounded(6).bg(palette.paper).border(palette.hairline);
+        ui.icon(c, "file-text", .{ .size = 13, .color = palette.ink_faint });
+        ui.text(c, "拖拽 .md 文件或目录到此处导入", .{ .size = 11.5, .color = palette.ink_faint });
+        hint.end();
+        footer.end();
         sidebar.end();
 
         const main = ui.div(c).column().grow().hFull().clip();
         const main_header = ui.div(c).row().wFull().h(44).px(18).itemsCenter().border(palette.hairline);
-        ui.icon(c, "sidebar", .{ .size = 15, .color = palette.ink_soft });
+        ui.icon(c, "panel-left", .{ .size = 15, .color = palette.ink_soft });
         ui.spacer(c);
         ui.icon(c, "more-horizontal", .{ .size = 16, .color = palette.ink_faint });
         main_header.end();
-        const main_empty = ui.div(c).column().grow().center().gap(12);
-        ui.icon(c, "archive", .{ .size = 42, .color = palette.ink_faint });
+        const main_empty = ui.div(c).column().grow().itemsCenter().justifyCenter().gap(12);
+        ui.icon(c, "inbox", .{ .size = 42, .color = palette.ink_faint });
         ui.text(c, "暂无笔记", .{ .size = 14, .color = palette.ink_soft });
         if (button(c, roles, "新建笔记")) intent = .new;
         main_empty.end();
