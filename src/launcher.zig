@@ -15,13 +15,12 @@ const divider = controls.divider;
 const rail_width = 64;
 const tile_width = 112;
 const tile_height = 88;
-const caption_button_width = 34;
-const tab_height = 24;
 
 const Page = @import("launcher_page.zig").Page;
 const search = @import("search/controller.zig");
 const search_view = @import("search/view.zig");
 const chat = @import("chat/controller.zig");
+const NotesPage = @import("notes/page.zig").Page;
 const apps = [_]Page{ .chat, .work, .notes, .knowledge, .translation };
 
 pub const Launcher = struct {
@@ -34,6 +33,7 @@ pub const Launcher = struct {
     model_host: ?ModelHost = null,
     search_settings: search.State = .{},
     chat_state: chat.State = .{},
+    notes: NotesPage = .{},
     appearance: design.theme.Appearance = .{},
     appearance_save: ?AppearanceSave = null,
     appearance_failed: ?design.theme.Appearance = null,
@@ -47,7 +47,7 @@ pub const Launcher = struct {
         save: *const fn (*anyopaque, design.theme.Appearance) bool,
     };
 
-    const WindowAction = enum { minimize, maximize, style };
+    pub const WindowAction = enum { minimize, maximize, style };
 
     pub fn nativeView(l: *Launcher) ui.View {
         return .init(l, view);
@@ -62,6 +62,7 @@ pub const Launcher = struct {
         }
         l.search_settings.deinit();
         l.chat_state.deinit();
+        l.notes.deinit();
     }
 
     pub fn onClose(l: *Launcher) @TypeOf(@as(design.native.WindowOptions, undefined).on_close) {
@@ -74,6 +75,14 @@ pub const Launcher = struct {
 
     fn canClose(ctx: *anyopaque, _: *design.native.Window) bool {
         const l: *Launcher = @ptrCast(@alignCast(ctx));
+        if (l.notes.pending != null or l.notes.editor.composing) return false;
+        if (l.notes.state.isDirty()) {
+            if (l.index(.notes)) |i| l.active = i;
+            l.settings = false;
+            _ = l.notes.request(.close_window);
+            if (l.window) |window| window.redraw();
+            return false;
+        }
         if (l.chat_state.media_job != null) {
             l.chat_state.close_requested = true;
             return false;
@@ -105,7 +114,7 @@ pub const Launcher = struct {
         l.search_settings.leave();
     }
 
-    fn openLaunchpad(l: *Launcher) void {
+    pub fn openLaunchpad(l: *Launcher) void {
         l.settings = false;
         if (l.index(.launchpad)) |i| {
             l.active = i;
@@ -128,6 +137,7 @@ pub const Launcher = struct {
             if (l.tabs[previous] == .launchpad) l.closeTab(previous);
         } else {
             l.tabs[l.active] = page;
+            if (page == .notes) l.notes.begin();
         }
         if (page == .chat and l.model_host != null and l.window != null and
             !design.native.App.onMain(l, dispatchModelAction))
@@ -136,7 +146,20 @@ pub const Launcher = struct {
         }
     }
 
-    fn closeTab(l: *Launcher, i: usize) void {
+    pub fn closeTab(l: *Launcher, i: usize) void {
+        if (l.tabs[i] == .notes) {
+            if (l.notes.pending != null or l.notes.editor.composing) return;
+            l.notes.state.close() catch {
+                l.active = i;
+                l.settings = false;
+                _ = l.notes.request(.close_tab);
+                return;
+            };
+            l.notes.confirmation = null;
+            l.notes.editor.field.deinit();
+            l.notes.editor = .{};
+            l.notes.notice = "";
+        }
         if (l.tabs[i] == .chat) {
             if (l.chat_state.media_job != null) return;
             if (l.chat_state.run != null and l.chat_state.job == null) return;
@@ -190,7 +213,7 @@ pub const Launcher = struct {
         const root = ui.div(c).column().sizeFull().bg(roles.workspace_bg);
         defer root.end();
         if (modal) ui.access.hide(c, root.index);
-        l.titleBar(c, roles, narrow);
+        @import("launcher_title.zig").draw(l, c, roles, narrow);
         divider(c, roles, false);
         if (!l.settings) if (l.model_host) |host| l.models.leave(host.allocator);
         defer if (!l.settings or !l.settings_panel.showsSearch()) l.search_settings.leave();
@@ -240,6 +263,10 @@ pub const Launcher = struct {
                 if (l.chat_state.draw(c, roles, width)) |intent| l.requestChatAction(intent);
                 return;
             }
+            if (l.tabs[l.active] == .notes) {
+                if (l.notes.content(c, roles)) l.queueNote();
+                return;
+            }
             ui.scroll(c, .{
                 .grow = 1,
                 .height = .fill,
@@ -251,83 +278,8 @@ pub const Launcher = struct {
                 ui.text(c, "窗口操作失败，请重试。", .{ .color = roles.danger });
             const page = l.tabs[l.active];
             if (page == .launchpad) return l.tiles(c, roles, width);
-            page.content(c, l.appearance, roles, width - 2 * tokens.space.lg, system_dark);
+            page.content(c, roles);
         }
-    }
-
-    fn titleBar(l: *Launcher, c: *ui.Context, roles: Roles, narrow: bool) void {
-        const height = if (l.settings) tokens.layout.settings_title_bar else tokens.layout.title_bar;
-        c.title_bar_height = height;
-        const bar = ui.div(c).row().wFull().h(height)
-            .itemsCenter().bg(roles.header_bg).pl(tokens.space.xs);
-        defer bar.end();
-        const reserved = 3 * caption_button_width + tab_height * (@as(f32, if (narrow) 2 else 1));
-        const content_width = @as(f32, @floatFromInt(l.count)) * 72;
-        const tabs_width = @min(c.size.w - reserved - tokens.space.xs, content_width);
-        {
-            _ = c.open(.{
-                .direction = .row,
-                .width = .{ .px = @max(tab_height, tabs_width) },
-                .height = .fill,
-                .align_items = .center,
-                .scroll_x = true,
-                .clip = true,
-            }, "app-tabs");
-            defer c.end();
-            for (l.tabs[0..l.count], 0..) |page, i| {
-                if (l.tab(c, roles, page, i)) break;
-            }
-        }
-        if (control(c, roles, .{ .label = "打开启动台", .icon = "plus", .w = tab_height })) {
-            l.openLaunchpad();
-        }
-        if (narrow and !l.settings and
-            control(c, roles, .{ .label = "设置", .icon = "gearshape", .w = tab_height }))
-        {
-            l.settings_panel.reset();
-            l.settings = true;
-        }
-        const drag = c.open(.{ .grow = 1, .height = .fill, .window_drag = true }, "caption");
-        _ = c.interact(drag, .{});
-        c.end();
-        if (control(c, roles, .{ .w = caption_button_width, .label = "最小化", .icon = "minus" })) {
-            l.postWindowAction(.minimize);
-        }
-        if (control(c, roles, .{
-            .w = caption_button_width,
-            .label = "最大化或还原",
-            .text = "□",
-            .maximize = true,
-        })) l.postWindowAction(.maximize);
-        if (control(c, roles, .{ .w = caption_button_width, .label = "关闭窗口", .icon = "xmark" })) {
-            c.requestClose();
-        }
-    }
-
-    fn tab(l: *Launcher, c: *ui.Context, roles: Roles, page: Page, i: usize) bool {
-        ui.key(c, @tagName(page));
-        const row = ui.div(c).row().itemsCenter();
-        defer row.end();
-        if (l.appearance.reading.animation == .fade and !c.reduced_motion and !c.reduce_motion)
-            _ = row.opacity(c.animate(row.id(), 1, if (l.active == i) 1 else 0.78, 14));
-        if (control(c, roles, .{
-            .label = page.title(),
-            .text = page.title(),
-            .selected = !l.settings and l.active == i,
-            .role = .tab,
-        })) {
-            l.active = i;
-            l.settings = false;
-        }
-        if (control(c, roles, .{
-            .label = c.print("关闭{s}", .{page.title()}),
-            .icon = "xmark",
-            .w = tab_height,
-        })) {
-            l.closeTab(i);
-            return true;
-        }
-        return false;
     }
 
     fn rail(l: *Launcher, c: *ui.Context, roles: Roles) void {
@@ -471,7 +423,26 @@ pub const Launcher = struct {
         if (l.window) |window| if (window.surface) |surface| surface.requestFrame();
     }
 
-    fn postWindowAction(l: *Launcher, action: WindowAction) void {
+    fn queueNote(l: *Launcher) void {
+        if (l.window == null) return;
+        if (!design.native.App.onMain(l, dispatchNote)) l.notes.queueFailed();
+    }
+
+    fn dispatchNote(ctx: ?*anyopaque) callconv(.c) void {
+        const l: *Launcher = @ptrCast(@alignCast(ctx orelse return));
+        const window = l.window orelse return;
+        if (l.notes.dispatch()) |action| switch (action) {
+            .close_tab => if (l.index(.notes)) |i| l.closeTab(i),
+            .close_window => {
+                window.close();
+                return;
+            },
+            else => unreachable,
+        };
+        if (window.surface) |surface| surface.requestFrame();
+    }
+
+    pub fn postWindowAction(l: *Launcher, action: WindowAction) void {
         if (l.window == null or l.pending != null) return;
         l.pending = action;
         l.window_action_failed = !design.native.App.onMain(l, dispatchWindowAction);
@@ -496,4 +467,5 @@ pub const Launcher = struct {
 test {
     _ = @import("chat/job.zig");
     _ = @import("chat/media.zig");
+    _ = @import("notes/state.zig");
 }

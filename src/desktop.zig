@@ -33,6 +33,7 @@ pub fn main(init: std.process.Init) !void {
     defer if (data) |*store| store.deinit();
     defer panic_log.detach();
     var launcher: Launcher = .{};
+    launcher.notes.state = .{ .io = init.io, .allocator = init.gpa };
     defer launcher.deinit();
     if (data) |*store| {
         panic_log.attach(&store.log);

@@ -1,0 +1,42 @@
+const std = @import("std");
+const Launcher = @import("launcher").Launcher;
+const Session = @import("zig_kit_testing").Session;
+const expect = std.testing.expect;
+const eq = std.testing.expectEqualStrings;
+
+test "notes edit preserves CRLF and provisional text stays out of shared history" {
+    var launcher: Launcher = .{};
+    defer launcher.deinit();
+    var t: Session = undefined;
+    try t.init(std.testing.allocator, launcher.nativeView(), .{ .width = 960, .height = 640 });
+    defer t.deinit();
+    try t.clickControl("笔记", .button);
+    try expect(t.control("新建笔记") == null);
+    try t.clickControl("Markdown 正文", .text_field);
+    t.typeText("前\r\n");
+    try t.clickControl("打开启动台", .button);
+    try t.clickControl("笔记", .button);
+    try eq("前\r\n", launcher.notes.state.document.?.text());
+    try t.clickControl("Markdown 正文", .text_field);
+    t.textOps(&.{.{ .command = .move_doc_end }});
+    t.key(.enter);
+    try eq("前\r\n\r\n", launcher.notes.state.document.?.text());
+    t.textOps(&.{.{ .set_marked = .{ .text = "yu", .sel_start = 2, .sel_len = 0 } }});
+    try eq("前\r\n\r\n", launcher.notes.state.document.?.text());
+    t.textOps(&.{.{ .insert = "雨" }});
+    try eq("前\r\n\r\n雨", launcher.notes.state.document.?.text());
+    try expect(t.shortcut(.{ .ctrl = true, .key = 'z' }));
+    try eq("前\r\n\r\n", launcher.notes.state.document.?.text());
+    try expect(t.shortcut(.{ .ctrl = true, .key = 'y' }));
+    try eq("前\r\n\r\n雨", launcher.notes.state.document.?.text());
+    t.typeText("\r\n## 标题\r\n- 列表\r\n```js\r\nconst n = 1\r\n```\r\n");
+    try t.clickControl("预览 Markdown", .button);
+    try expect(t.containsText("标题\n• 列表\nconst n = 1"));
+    try expect(!t.containsText("```js"));
+    try t.clickControl("编辑源码", .button);
+    _ = try t.expectControlRole("Markdown 正文", .text_field);
+    try t.clickControl("关闭笔记", .button);
+    try expect(launcher.notes.confirmation == .close_tab);
+    try t.clickControl("取消", .button);
+    try eq("前\r\n\r\n雨\r\n## 标题\r\n- 列表\r\n```js\r\nconst n = 1\r\n```\r\n", launcher.notes.state.document.?.text());
+}

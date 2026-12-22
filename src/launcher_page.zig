@@ -24,19 +24,8 @@ pub const Page = enum {
         };
     }
 
-    pub fn content(
-        page: Page,
-        c: *ui.Context,
-        appearance: design.theme.Appearance,
-        roles: design.theme.Roles,
-        width: f32,
-        system_dark: bool,
-    ) void {
-        if (page == .notes) {
-            @import("appearance/reading_options.zig").preview(c, appearance, roles, width, system_dark);
-        } else {
-            design.pageHeading(c, roles, page.title(), "应用业务尚未接入。");
-        }
+    pub fn content(page: Page, c: *ui.Context, roles: design.theme.Roles) void {
+        design.pageHeading(c, roles, page.title(), "应用业务尚未接入。");
     }
 
     pub fn drawIcon(page: Page, c: *ui.Context, size: f32) void {

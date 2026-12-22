@@ -69,6 +69,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "zig_kit_design", .module = design },
             .{ .name = "zig_kit_support", .module = support },
             .{ .name = "zig_kit_model_discovery", .module = kit.module("zig_kit_model_discovery") },
+            .{ .name = "zig_kit_note", .module = kit.module("zig_kit_note") },
             .{ .name = "zig_kit_ai", .module = kit.module("zig_kit_ai") },
             .{ .name = "zig_kit_ai_ui", .module = kit.module("zig_kit_ai_ui") },
             .{ .name = "store", .module = store },
@@ -229,6 +230,17 @@ pub fn build(b: *std.Build) void {
     check.dependOn(&worker_tests.step);
     b.step("test-chat-worker", "Verify chat mailbox ordering and cancellation")
         .dependOn(&worker_tests.step);
+    const notes_tests = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tests/notes.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "launcher", .module = launcher },
+            .{ .name = "zig_kit_testing", .module = kit.module("zig_kit_testing") },
+        },
+    }) }));
+    check.dependOn(&notes_tests.step);
+    b.step("test-notes", "Verify native notes editing and close protection").dependOn(&notes_tests.step);
     const catalog_tests = b.addTest(.{ .root_module = store });
     check.dependOn(&b.addRunArtifact(catalog_tests).step);
     b.step("test-catalog-store", "Verify persisted catalog and chat storage")
