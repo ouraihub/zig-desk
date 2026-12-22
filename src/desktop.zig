@@ -37,6 +37,9 @@ pub fn main(init: std.process.Init) !void {
     defer launcher.deinit();
     if (data) |*store| {
         panic_log.attach(&store.log);
+        launcher.notes.library.load(init.io, init.gpa, store.root) catch {
+            launcher.notes.library_unavailable = true;
+        };
         launcher.appearance = store.appearance;
         launcher.appearance_save = .{ .context = store, .save = saveAppearance };
         launcher.models.detection.available = detection_available;
