@@ -189,33 +189,32 @@ pub const Page = struct {
         const shell = ui.div(c).row().wFull().grow().clip();
         defer shell.end();
         const sidebar = ui.div(c).column().w(250).hFull().border(roles.border_muted).bg(palette.paper_raised);
-        defer sidebar.end();
-        const actions = ui.div(c).row().wFull().h(44).px(16).gap(14).itemsCenter();
-        defer actions.end();
+        const header = ui.div(c).row().wFull().h(44).px(16).gap(14).itemsCenter();
         var intent: ?Action = null;
         for ([_]struct { label: []const u8, icon: []const u8, action: ?Action }{
-            .{ .label = "新建笔记", .icon = "file-plus", .action = .new },
-            .{ .label = "导入笔记", .icon = "folder-open", .action = .open },
-            .{ .label = "排序笔记", .icon = "arrow-up-arrow-down", .action = null },
-            .{ .label = "收藏笔记", .icon = "star", .action = null },
+            .{ .label = "新建笔记", .icon = "doc", .action = .new },
+            .{ .label = "导入笔记", .icon = "folder", .action = .open },
+            .{ .label = "排序笔记", .icon = "chevron.up.chevron.down", .action = null },
+            .{ .label = "收藏笔记", .icon = "star.fill", .action = null },
             .{ .label = "搜索笔记", .icon = "magnifyingglass", .action = null },
         }) |item| {
             if (control(c, roles, .{ .label = item.label, .icon = item.icon, .w = 25, .h = 25 })) {
                 if (item.action) |action| intent = action;
             }
         }
-        ui.spacer(c);
-        const empty_list = ui.div(c).center().grow();
+        header.end();
+        const empty_list = ui.div(c).column().wFull().grow().center();
         defer empty_list.end();
         ui.text(c, "暂无笔记", .{ .size = 12, .color = palette.ink_soft });
-        const import_row = ui.div(c).row().wFull().px(18).pb(14).gap(5).itemsCenter();
-        defer import_row.end();
-        ui.icon(c, "file-plus", .{ .size = 14, .color = palette.ink_faint });
+        const footer = ui.div(c).row().wFull().h(42).px(18).gap(5).itemsCenter();
+        defer footer.end();
+        ui.icon(c, "doc", .{ .size = 14, .color = palette.ink_faint });
         ui.text(c, "拖拽 .md 文件或从此处导入", .{ .size = 11.5, .color = palette.ink_faint });
+        sidebar.end();
 
-        const main = ui.div(c).column().grow().hFull().itemsCenter().gap(12);
+        const main = ui.div(c).column().grow().hFull().center().gap(12);
         defer main.end();
-        ui.icon(c, "archivebox", .{ .size = 42, .color = palette.ink_faint });
+        ui.icon(c, "doc", .{ .size = 42, .color = palette.ink_faint });
         ui.text(c, "暂无笔记", .{ .size = 14, .color = palette.ink_soft });
         if (button(c, roles, "新建笔记")) intent = .new;
         _ = width;
