@@ -3,6 +3,7 @@ const design = @import("zig_kit_design");
 const ui = design.native.ui;
 const Session = @import("zig_kit_testing").Session;
 const Launcher = @import("launcher").Launcher;
+const Page = @import("launcher").Page;
 const Data = @import("store").Data;
 const testing = std.testing;
 
@@ -58,8 +59,10 @@ test "launching an existing page reuses its tab and closing the last returns hom
     try click(&t, "对话", .button);
     _ = try action(&t, "对话", .tab);
     try click(&t, "打开启动台", .button);
+    _ = try action(&t, "启动台", .tab);
     try click(&t, "对话", .button);
-    try testing.expectError(error.MissingLauncherAction, action(&t, "启动台", .tab));
+    try testing.expectEqual(@as(Page, .launchpad), launcher.tabs[0]);
+    try testing.expectEqual(@as(Page, .chat), launcher.tabs[1]);
     try click(&t, "关闭对话", .button);
     _ = try action(&t, "启动台", .tab);
     _ = try action(&t, "翻译", .button);
@@ -85,6 +88,7 @@ test "open pages appear side by side and the earlier page remains selectable" {
     try testing.expect(chat.x + chat.w <= work.x);
     try click(&t, "对话", .tab);
     try testing.expectEqualStrings("chat", @tagName(launcher.tabs[launcher.active]));
+    try testing.expectEqual(@as(Page, .launchpad), launcher.tabs[0]);
     try click(&t, "关闭工作", .button);
     try testing.expectError(error.MissingLauncherAction, action(&t, "工作", .tab));
 }

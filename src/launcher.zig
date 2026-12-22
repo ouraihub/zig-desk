@@ -16,7 +16,6 @@ const rail_width = 64;
 const tile_width = 112;
 const tile_height = 88;
 
-const Page = @import("launcher_page.zig").Page;
 const search = @import("search/controller.zig");
 const search_view = @import("search/view.zig");
 const chat = @import("chat/controller.zig");
@@ -44,6 +43,8 @@ fn notePalette(appearance: design.theme.Appearance, system_dark: bool, roles: Ro
     }
     return palette;
 }
+
+pub const Page = @import("launcher_page.zig").Page;
 
 pub const Launcher = struct {
     tabs: [apps.len + 1]Page = @splat(.launchpad),
@@ -137,14 +138,25 @@ pub const Launcher = struct {
     }
 
     pub fn openLaunchpad(l: *Launcher) void {
+        l.keepLaunchpadFirst();
         l.settings = false;
-        if (l.index(.launchpad)) |i| {
-            l.active = i;
-        } else {
-            l.tabs[l.count] = .launchpad;
-            l.active = l.count;
+        l.active = 0;
+    }
+
+    fn keepLaunchpadFirst(l: *Launcher) void {
+        const i = l.index(.launchpad) orelse {
+            if (l.count >= l.tabs.len) return;
+            for (1..l.count + 1) |slot| l.tabs[slot] = l.tabs[slot - 1];
+            l.tabs[0] = .launchpad;
             l.count += 1;
-        }
+            if (l.active != 0) l.active += 1;
+            return;
+        };
+        if (i == 0) return;
+        const launchpad = l.tabs[i];
+        for (1..i + 1) |slot| l.tabs[slot] = l.tabs[slot - 1];
+        l.tabs[0] = launchpad;
+        if (l.active == i) l.active = 0 else if (l.active <= i) l.active += 1;
     }
 
     fn index(l: *const Launcher, page: Page) ?usize {
@@ -153,12 +165,13 @@ pub const Launcher = struct {
     }
 
     fn launch(l: *Launcher, page: Page) void {
+        l.keepLaunchpadFirst();
         if (l.index(page)) |i| {
-            const previous = l.active;
             l.active = i;
-            if (l.tabs[previous] == .launchpad) l.closeTab(previous);
         } else {
-            l.tabs[l.active] = page;
+            l.tabs[l.count] = page;
+            l.active = l.count;
+            l.count += 1;
             if (page == .notes) l.notes.begin();
         }
         if (page == .chat and l.model_host != null and l.window != null and
@@ -169,6 +182,8 @@ pub const Launcher = struct {
     }
 
     pub fn closeTab(l: *Launcher, i: usize) void {
+        l.keepLaunchpadFirst();
+        if (i == 0 and l.tabs[0] == .launchpad) return;
         if (l.tabs[i] == .notes) {
             if (l.notes.pending != null or l.notes.composing()) return;
             l.notes.state.close() catch {
@@ -200,6 +215,7 @@ pub const Launcher = struct {
     }
 
     fn view(l: *Launcher, c: *ui.Context) void {
+        l.keepLaunchpadFirst();
         const system_dark = design.native.isDark();
         const roles = l.appearance.roles(system_dark);
         c.setZoom(l.appearance.density.zoom());
