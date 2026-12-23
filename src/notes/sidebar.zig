@@ -36,6 +36,7 @@ pub const Sidebar = struct {
     context_index: ?usize = null,
     context_anchor: ui.Rect = .{},
     rename_open: bool = false,
+    rename_box: u64 = 0,
     rename_input: ui.TextBuffer = .{},
 
     pub fn deinit(s: *Sidebar) void {
@@ -61,6 +62,14 @@ pub const Sidebar = struct {
         return id != 0 and ((s.creating and s.folder_name.last_id == id) or
             (s.searching and s.query.last_id == id) or
             (s.rename_open and s.rename_input.last_id == id));
+    }
+
+    pub fn renameOutside(s: *const Sidebar, c: *ui.Context) ?note_menu.Action {
+        if (!s.rename_open or !c.input.released or c.input.button != .left or
+            c.active == s.rename_input.last_id or s.composing(c)) return null;
+        const rect = c.rects.get(s.rename_box) orelse return null;
+        if (rect.contains(c.input.mouse)) return null;
+        return .{ .kind = .rename, .index = s.context_index };
     }
 
     pub fn draw(
@@ -207,6 +216,7 @@ pub const Sidebar = struct {
         const box = ui.div(c).row().grow().minW(0).h(22).px(4)
             .itemsCenter().rounded(4).bg(palette.paper).clip();
         defer box.end();
+        s.rename_box = box.id();
         if (blocked) {
             ui.text(c, s.rename_input.text(), .{ .size = 12, .truncate = .ellipsis });
             return false;

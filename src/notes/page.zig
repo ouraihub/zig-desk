@@ -40,6 +40,7 @@ pub const Page = struct {
     editor: Editor = .{},
     confirmation: ?Action = null,
     pending: ?Job = null,
+    pending_rename: ?note_menu.Action = null,
     notice: []const u8 = "",
     library: Library = .{},
     library_unavailable: bool = false,
@@ -106,13 +107,33 @@ pub const Page = struct {
         return true;
     }
 
+    pub fn queueRenameOutside(p: *Page, c: *ui.Context) bool {
+        if (p.pending != null or p.pending_rename != null or p.confirmation != null or
+            p.editor.popupOpen() or p.editor.inputComposing(c)) return false;
+        p.pending_rename = p.sidebar.renameOutside(c) orelse return false;
+        return true;
+    }
+
     pub fn queueFailed(p: *Page) void {
         p.pending = null;
+        p.pending_rename = null;
         p.notice = "无法排入笔记操作，请重试。";
+    }
+
+    /// Flush before an action from the same click can replace the document.
+    pub fn flushRename(p: *Page) bool {
+        const item = p.pending_rename orelse return true;
+        p.pending_rename = null;
+        if (p.run(.{ .action = .{ .note_action = item } })) return true;
+        p.pending = null;
+        p.confirmation = null;
+        if (p.sidebar.rename_open) p.sidebar.rename_input.focus();
+        return false;
     }
 
     /// Runs on the owning thread outside rendering. Only close intents return to the shell.
     pub fn dispatch(p: *Page) ?Action {
+        if (!p.flushRename()) return null;
         const job = p.pending orelse return null;
         defer {
             p.pending = null;
@@ -123,8 +144,14 @@ pub const Page = struct {
                 else => {},
             }
         }
+        if (!p.run(job)) return null;
+        p.confirmation = null;
+        return if (job.action == .close_tab or job.action == .close_window) job.action else null;
+    }
+
+    fn run(p: *Page, job: Job) bool {
         p.notice = "";
-        const result = p.perform(job) catch |err| {
+        return p.perform(job) catch |err| {
             p.notice = switch (err) {
                 error.ExternalChange => "原文件已变更或移除，请另存为。",
                 error.PathAlreadyExists => if (job.action == .create_folder)
@@ -141,10 +168,8 @@ pub const Page = struct {
                 error.InvalidUtf8 => "文件不是有效的 UTF-8。",
                 else => "笔记操作失败，请检查路径、权限或可用内存。",
             };
-            return null;
+            return false;
         };
-        if (result) p.confirmation = null;
-        return if (result and (job.action == .close_tab or job.action == .close_window)) job.action else null;
     }
 
     fn perform(p: *Page, job: Job) !bool {
@@ -407,7 +432,7 @@ pub const Page = struct {
             }
             p.editor.overlays(c, palette);
             if (p.editor.notice.len != 0) ui.text(c, p.editor.notice, .{ .color = roles.danger, .wrap = true });
-            p.status(c, roles, palette, editor_width);
+            chrome.status(c, roles, palette, &p.editor, editor_width, p.title(), p.state.isDirty());
         } else {
             const empty = ui.div(c).column().wFull().grow().center().gap(12);
             defer empty.end();
@@ -455,22 +480,6 @@ pub const Page = struct {
             if (p.library.entries.items[i].title) |name| return name;
         }
         return std.fs.path.basename(path);
-    }
-
-    fn status(p: *Page, c: *ui.Context, roles: Roles, palette: *const design.yoru.Palette, width: f32) void {
-        const row = ui.div(c).row().wFull().h(27).px(4).gap(4).itemsCenter();
-        defer row.end();
-        const rendered = p.editor.mode == .preview;
-        const blocked = p.editor.popupOpen() or p.editor.inputComposing(c);
-        if (chrome.modeButton(c, roles, rendered) and !blocked) {
-            p.editor.toggle(.preview);
-            if (p.editor.mode == .preview) c.focus = p.editor.live.field.last_id;
-        }
-        const info = ui.div(c).grow().clip();
-        const name = if (p.state.path) |path| std.fs.path.basename(path) else "未命名.md";
-        ui.text(c, if (p.state.isDirty()) c.print("{s} · 未保存", .{name}) else name, .{ .size = 11.5, .color = palette.ink_faint, .truncate = .ellipsis });
-        info.end();
-        p.editor.statusInfo(c, palette, width);
     }
 
     fn confirm(p: *Page, c: *ui.Context, roles: Roles, next: Action) bool {

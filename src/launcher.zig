@@ -99,6 +99,10 @@ pub const Launcher = struct {
     fn canClose(ctx: *anyopaque, closing: *design.native.Window) bool {
         const l: *Launcher = @ptrCast(@alignCast(ctx));
         if (l.notes.pending != null or l.notes.composing() or @import("zig_kit_note_editor").nativeComposing(closing)) return false;
+        if (!l.notes.flushRename()) {
+            closing.redraw();
+            return false;
+        }
         if (l.notes.state.isDirty()) {
             if (l.index(.notes)) |i| l.active = i;
             l.settings = false;
@@ -186,12 +190,13 @@ pub const Launcher = struct {
         if (i == 0 and l.tabs[0] == .launchpad) return;
         if (l.tabs[i] == .notes) {
             if (l.notes.pending != null or l.notes.composing()) return;
-            l.notes.state.close() catch {
+            if (l.notes.pending_rename != null or l.notes.state.isDirty()) {
                 l.active = i;
                 l.settings = false;
                 _ = l.notes.request(.close_tab);
                 return;
-            };
+            }
+            l.notes.state.close() catch return;
             l.notes.confirmation = null;
             l.notes.editor.deinit();
             l.notes.notice = "";
@@ -255,6 +260,10 @@ pub const Launcher = struct {
         const root = ui.div(c).column().sizeFull().bg(roles.workspace_bg);
         defer root.end();
         if (modal) ui.access.hide(c, root.index);
+        // Capture the note before this click can hide or replace its workspace.
+        const rename_queued = !modal and !l.settings and l.tabs[l.active] == .notes and
+            l.notes.queueRenameOutside(c);
+        defer if (rename_queued) l.queueNote();
         @import("launcher_title.zig").draw(l, c, roles, narrow);
         divider(c, roles, false);
         if (!l.settings) if (l.model_host) |host| l.models.leave(host.allocator);
@@ -308,7 +317,7 @@ pub const Launcher = struct {
             if (l.tabs[l.active] == .notes) {
                 const palette = notePalette(l.appearance, system_dark, roles);
                 l.notes.editor.code_colors = if (l.appearance.code_theme == .follow) null else design.code_themes.resolve(@backingInt(l.appearance.code_theme), &palette);
-                if (l.notes.content(c, roles, &palette, width)) l.queueNote();
+                if (l.notes.content(c, roles, &palette, width) and !rename_queued) l.queueNote();
                 if (!note_modal and l.notes.editor.diagram_dialog.open) c.changed = true;
                 return;
             }
