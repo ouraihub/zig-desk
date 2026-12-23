@@ -11,6 +11,8 @@ const notes_name = "notes";
 const catalog_name = "notes-library.json";
 const max_catalog_bytes = 1024 * 1024;
 
+pub const default_title = "未命名笔记";
+
 pub const Entry = struct {
     path: []const u8,
     folder: bool,
@@ -226,11 +228,8 @@ pub const Library = struct {
 };
 
 pub fn copyTitle(a: Allocator, value: []const u8) ![]const u8 {
-    const title = std.mem.trim(u8, value, " \t");
-    if (title.len == 0 or title.len > 255 or !std.unicode.utf8ValidateSlice(title))
-        return error.InvalidTitle;
-    for (title) |byte| if (byte < 32 or byte == 127) return error.InvalidTitle;
-    return a.dupe(u8, title);
+    const title = std.mem.trim(u8, value, " \t\r\n");
+    return a.dupe(u8, if (title.len == 0) default_title else title);
 }
 
 /// Compare expected UTF-8 paths without rewriting user-selected paths.

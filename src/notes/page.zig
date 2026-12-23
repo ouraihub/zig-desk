@@ -162,7 +162,6 @@ pub const Page = struct {
                 error.InvalidFolder, error.UnsafeNotesPath => "此文件夹已不可用，请返回笔记库。",
                 error.NotesUnavailable => "笔记库不可用，无法创建文件夹。",
                 error.FolderRollbackFailed => "文件夹已创建，但登记失败且无法撤销，请检查笔记目录。",
-                error.InvalidTitle => "请输入有效的笔记名称（最多 255 字节）。",
                 error.OpenFailed => "无法使用系统默认应用打开这份笔记。",
                 error.FileTooBig => "文件超过 16 MiB。",
                 error.InvalidUtf8 => "文件不是有效的 UTF-8。",
@@ -339,7 +338,7 @@ pub const Page = struct {
                 .title = "另存为笔记",
                 .button = "保存",
                 .directory = if (p.state.path) |path| std.fs.path.dirname(path) orelse "" else p.folderPath(p.draft_folder),
-                .name = if (p.state.path) |path| std.fs.path.basename(path) else "未命名.md",
+                .name = if (p.state.path) |path| std.fs.path.basename(path) else catalog.default_title ++ ".md",
                 .extensions = &extensions,
             })) orelse return false;
             const path = if (std.fs.path.extension(chosen).len == 0)
@@ -475,7 +474,7 @@ pub const Page = struct {
 
     fn title(p: *const Page) []const u8 {
         if (p.draft_title) |name| return name;
-        const path = p.state.path orelse return "无标题笔记";
+        const path = p.state.path orelse return catalog.default_title;
         if (p.library.find(path)) |i| {
             if (p.library.entries.items[i].title) |name| return name;
         }

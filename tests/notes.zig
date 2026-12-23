@@ -138,14 +138,20 @@ test "notes sidebar creates folders, sorts, searches and persists favorites" {
         try expect(t.control("搜索笔记") == null);
         _ = try t.expectControlRole("旅行记录", .button);
         try expect(!t.hasText("Alpha.md"));
-        try clickNoteMenu(&t, "旅行记录", "删除");
+        try clickNoteMenu(&t, "旅行记录", "重命名");
+        t.key(.backspace);
+        t.key(.enter);
+        _ = launcher.notes.dispatch();
+        t.frame();
+        _ = try t.expectControlRole("未命名笔记", .button);
+        try clickNoteMenu(&t, "未命名笔记", "删除");
         try t.clickControl("取消", .button);
-        try expect(t.control("旅行记录") != null);
-        try clickNoteMenu(&t, "旅行记录", "删除");
+        try expect(t.control("未命名笔记") != null);
+        try clickNoteMenu(&t, "未命名笔记", "删除");
         try t.clickControl("确认删除", .button);
         _ = launcher.notes.dispatch();
         t.frame();
-        try expect(t.control("旅行记录") == null and launcher.notes.state.document == null);
+        try expect(t.control("未命名笔记") == null and launcher.notes.state.document == null);
         const file = try tmp.dir.openFile(io, "Alpha.md", .{});
         defer file.close(io);
         var bytes: [14]u8 = undefined;
@@ -164,7 +170,7 @@ test "notes sidebar creates folders, sorts, searches and persists favorites" {
     try expect(launcher.notes.library.entries.items[i].favorite);
 }
 
-test "inline rename saves on outside clicks, preserves invalid input and syncs the status" {
+test "inline rename saves on outside clicks, defaults blank names and syncs the status" {
     var launcher: Launcher = .{};
     defer launcher.deinit();
     var t: Session = undefined;
@@ -175,8 +181,8 @@ test "inline rename saves on outside clicks, preserves invalid input and syncs t
     _ = launcher.notes.dispatch();
     t.frame();
 
-    const row = try t.expectControlRole("无标题笔记", .button);
-    try clickNoteMenu(&t, "无标题笔记", "重命名");
+    const row = try t.expectControlRole("未命名笔记", .button);
+    try clickNoteMenu(&t, "未命名笔记", "重命名");
     const input = try t.expectControlRole("笔记名称", .text_field);
     try expect(input.y >= row.y and input.y + input.h <= row.y + row.h);
     t.typeText("旅行");
@@ -203,14 +209,16 @@ test "inline rename saves on outside clicks, preserves invalid input and syncs t
     try t.clickControl("Markdown 正文", .text_field);
     _ = launcher.notes.dispatch();
     t.frame();
-    try expect(t.hasText("请输入有效的笔记名称（最多 255 字节）。"));
-    _ = try t.expectControlRole("笔记名称", .text_field);
-    t.textOps(&.{ .{ .command = .select_all }, .{ .insert = "测试.md" } });
+    try expect(t.control("笔记名称") == null);
+    _ = try t.expectControlRole("未命名笔记", .button);
+    try expect(launcher.notes.notice.len == 0);
+    try clickNoteMenu(&t, "未命名笔记", "重命名");
+    t.typeText("测试.md");
     try t.clickControl("Markdown 正文", .text_field);
     _ = launcher.notes.dispatch();
     t.frame();
     _ = try t.expectControlRole("测试.md", .button);
-    try expect(!t.hasText("未命名.md"));
+    try expect(!t.hasText("未命名笔记"));
     t.typeText("正文");
     try expect(t.hasText("测试.md · 未保存"));
     try eq("正文", launcher.notes.state.document.?.text());

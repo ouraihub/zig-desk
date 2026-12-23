@@ -35,7 +35,7 @@ pub fn generatedName(text: []const u8) []const u8 {
         while (end < name.len and name[end] & 0xC0 == 0x80) end -= 1;
         return name[0..end];
     }
-    return "无标题笔记";
+    return @import("library.zig").default_title;
 }
 
 pub fn exportMarkdown(s: *const State, arena: std.mem.Allocator, name: []const u8, bytes: []const u8) !void {
