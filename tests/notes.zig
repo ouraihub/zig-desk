@@ -130,9 +130,8 @@ test "notes sidebar creates folders, sorts, searches and persists favorites" {
         _ = try t.expectControlRole("alpha document", .button);
         try std.testing.expectError(error.ControlNotFound, t.expectControlRole("Alpha.md", .button));
         try clickNoteMenu(&t, "alpha document", "重命名");
-        try t.clickControl("笔记名称", .text_field);
-        t.textOps(&.{ .{ .command = .select_all }, .{ .insert = "旅行记录" } });
-        try t.clickControl("确定重命名", .button);
+        t.typeText("旅行记录");
+        t.key(.enter);
         _ = launcher.notes.dispatch();
         t.frame();
         try expect(t.control("旅行记录") != null);
@@ -162,7 +161,7 @@ test "notes sidebar creates folders, sorts, searches and persists favorites" {
     try expect(launcher.notes.library.entries.items[i].favorite);
 }
 
-test "blank note renaming accepts typing on open and after clicking back into the field" {
+test "blank note renames in its row with selection, Enter and Escape" {
     var launcher: Launcher = .{};
     defer launcher.deinit();
     var t: Session = undefined;
@@ -173,17 +172,29 @@ test "blank note renaming accepts typing on open and after clicking back into th
     _ = launcher.notes.dispatch();
     t.frame();
 
+    const row = try t.expectControlRole("无标题笔记", .button);
     try clickNoteMenu(&t, "无标题笔记", "重命名");
-    t.textOps(&.{ .{ .command = .select_all }, .{ .insert = "旅行" } });
+    const input = try t.expectControlRole("笔记名称", .text_field);
+    try expect(input.y >= row.y and input.y + input.h <= row.y + row.h);
+    t.typeText("旅行");
     try t.clickControl("Markdown 正文", .text_field);
-    t.settle(0.25);
     try t.clickControl("笔记名称", .text_field);
-    t.textOps(&.{ .{ .command = .move_doc_end }, .{ .insert = "记录" } });
-    try t.clickControl("确定重命名", .button);
+    t.textOps(&.{ .{ .command = .move_doc_end }, .{ .set_marked = .{ .text = "jilu", .sel_start = 4, .sel_len = 0 } } });
+    t.key(.enter);
+    try expect(launcher.notes.pending == null);
+    t.textOps(&.{.{ .insert = "记录" }});
+    t.key(.enter);
     _ = launcher.notes.dispatch();
     t.frame();
     _ = try t.expectControlRole("旅行记录", .button);
     try eq("", launcher.notes.state.document.?.text());
+
+    try clickNoteMenu(&t, "旅行记录", "重命名");
+    t.typeText("不保存");
+    t.key(.escape);
+    try expect(t.control("笔记名称") == null);
+    _ = try t.expectControlRole("旅行记录", .button);
+    try expect(launcher.notes.pending == null);
 
     try t.clickControl("Markdown 正文", .text_field);
     t.typeText("正文");

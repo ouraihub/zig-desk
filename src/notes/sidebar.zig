@@ -89,9 +89,8 @@ pub const Sidebar = struct {
             defer row.end();
             if (field(c, roles, &s.query, "搜索笔记", "搜索笔记…", blocked).changed) s.reset_scroll = true;
         }
-        if (s.rename_open and s.renameForm(c, roles, blocked, enabled))
-            intent = .{ .note_action = .{ .kind = .rename, .index = s.context_index } };
-        if (s.list(c, roles, palette, enabled, library, title, active_path, draft_favorite, draft_folder)) |next| intent = next;
+        if (s.list(c, roles, palette, blocked, enabled, library, title, active_path, draft_favorite, draft_folder)) |next|
+            intent = next;
         if (!enabled) s.context_open = false;
         if (s.context_open) {
             const entry = if (s.context_index) |i| library.entries.items[i] else null;
@@ -103,6 +102,7 @@ pub const Sidebar = struct {
             if (note_menu.draw(c, &s.context_open, s.context_anchor, has_path, favorite)) |kind| {
                 if (kind == .rename) {
                     s.rename_input.set(if (entry) |saved| saved.title orelse path.basename(saved.path) else title.?);
+                    s.rename_input.want_selection = .{ 0, s.rename_input.text().len };
                     s.rename_input.focus();
                     s.rename_open = true;
                 } else intent = .{ .note_action = .{ .kind = kind, .index = s.context_index } };
@@ -188,20 +188,36 @@ pub const Sidebar = struct {
         return ready and (create or result.submitted);
     }
 
-    fn renameForm(s: *Sidebar, c: *ui.Context, roles: Roles, blocked: bool, enabled: bool) bool {
-        ui.key(c, "notes-rename-form");
-        const box = ui.div(c).column().wFull().p(8).gap(4);
+    fn renameField(s: *Sidebar, c: *ui.Context, palette: *const Palette, blocked: bool, enabled: bool) bool {
+        const id = s.rename_input.last_id;
+        if (enabled and id != 0 and c.focus == id) {
+            const cancel = c.input.key == .escape or c.shortcut(.{ .key = ui.Shortcut.escape }) or
+                for (c.input.opsFor(id)) |op| {
+                    if (op == .command and op.command == .cancel) break true;
+                } else false;
+            if (cancel) {
+                c.input.key = null;
+                c.focus = 0;
+                s.rename_open = false;
+                c.changed = true;
+                return false;
+            }
+        }
+        ui.key(c, "notes-inline-rename");
+        const box = ui.div(c).row().grow().minW(0).h(22).px(4)
+            .itemsCenter().rounded(4).bg(palette.paper).clip();
         defer box.end();
-        const input = ui.div(c).row().wFull().h(26);
-        const result = field(c, roles, &s.rename_input, "笔记名称", "笔记名称", blocked);
-        input.end();
-        const row = ui.div(c).row().wFull().gap(4);
-        defer row.end();
-        const live = enabled and !s.composing(c);
-        const ready = live and s.rename_input.text().len != 0;
-        const save = formButton(c, "确定重命名", .primary, ready);
-        if (formButton(c, "取消重命名", .ghost, live)) s.rename_open = false;
-        return s.rename_open and ready and (save or result.submitted);
+        if (blocked) {
+            ui.text(c, s.rename_input.text(), .{ .size = 12, .truncate = .ellipsis });
+            return false;
+        }
+        const result = ui.textField(c, &s.rename_input, .{
+            .label = "笔记名称",
+            .width = .fill,
+            .bare = true,
+            .size = 12,
+        });
+        return enabled and result.submitted and !s.composing(c);
     }
 
     fn list(
@@ -209,6 +225,7 @@ pub const Sidebar = struct {
         c: *ui.Context,
         roles: Roles,
         palette: *const Palette,
+        blocked: bool,
         enabled: bool,
         library: *const Library,
         title: ?[]const u8,
@@ -216,6 +233,10 @@ pub const Sidebar = struct {
         draft_favorite: bool,
         draft_folder: ?usize,
     ) ?Intent {
+        var rename_visible = false;
+        defer if (!rename_visible) {
+            s.rename_open = false;
+        };
         const query = if (s.searching) s.query.text() else "";
         const filtered = query.len != 0 or s.favorites_only;
         const current = s.folder;
@@ -267,6 +288,14 @@ pub const Sidebar = struct {
             const selected = if (row.index) |i| !row.folder and active == i else true;
             const item = ui.div(c).row().wFull().h(30).px(8).gap(2).itemsCenter().rounded(5).clip();
             defer item.end();
+            if (s.rename_open and !row.folder and row.index == s.context_index) {
+                rename_visible = true;
+                _ = item.bg(palette.chrome_hover).pl(12).gap(6);
+                ui.icon(c, "doc.text", .{ .size = 14, .color = palette.accent });
+                if (s.renameField(c, palette, blocked, enabled))
+                    intent = .{ .note_action = .{ .kind = .rename, .index = row.index } };
+                continue;
+            }
             if (selected) _ = item.bg(palette.chrome_hover);
             {
                 ui.key(c, "notes-entry-name");
