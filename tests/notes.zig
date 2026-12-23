@@ -162,6 +162,34 @@ test "notes sidebar creates folders, sorts, searches and persists favorites" {
     try expect(launcher.notes.library.entries.items[i].favorite);
 }
 
+test "blank note renaming accepts typing on open and after clicking back into the field" {
+    var launcher: Launcher = .{};
+    defer launcher.deinit();
+    var t: Session = undefined;
+    try t.init(std.testing.allocator, launcher.nativeView(), .{ .width = 960, .height = 640 });
+    defer t.deinit();
+    try t.clickControl("笔记", .button);
+    try t.clickControl("新建笔记", .button);
+    _ = launcher.notes.dispatch();
+    t.frame();
+
+    try clickNoteMenu(&t, "无标题笔记", "重命名");
+    t.textOps(&.{ .{ .command = .select_all }, .{ .insert = "旅行" } });
+    try t.clickControl("Markdown 正文", .text_field);
+    t.settle(0.25);
+    try t.clickControl("笔记名称", .text_field);
+    t.textOps(&.{ .{ .command = .move_doc_end }, .{ .insert = "记录" } });
+    try t.clickControl("确定重命名", .button);
+    _ = launcher.notes.dispatch();
+    t.frame();
+    _ = try t.expectControlRole("旅行记录", .button);
+    try eq("", launcher.notes.state.document.?.text());
+
+    try t.clickControl("Markdown 正文", .text_field);
+    t.typeText("正文");
+    try eq("正文", launcher.notes.state.document.?.text());
+}
+
 fn clickNoteMenu(t: *Session, label: []const u8, action: []const u8) !void {
     const row = try t.expectControlRole(label, .button);
     t.inner.secondaryClick(row.x + 10, row.y + row.h / 2);
