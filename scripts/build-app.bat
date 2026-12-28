@@ -1,31 +1,19 @@
 @echo off
-setlocal EnableExtensions DisableDelayedExpansion
+setlocal EnableExtensions EnableDelayedExpansion
 set "clean_mode=%~1"
 if not defined clean_mode set "clean_mode=light"
 if not "%~2"=="" goto usage
+set "required_version=0.17.1"
+set "zig_kit_url=git+https://github.com/ouraihub/zig-kit.git#20dcff052ffdca7376afda8a7f60a89c61c7e049"
+set "zig_kit_hash=zig_kit-0.0.1-oIoEIPLGGgAfrhgJPzJkBGhhIvQxGtScEXGoggu4gCdI"
+set "zig_kit_source=github:20dcff052ffdca7376afda8a7f60a89c61c7e049"
 if /i not "%clean_mode%"=="none" if /i not "%clean_mode%"=="light" if /i not "%clean_mode%"=="full" goto usage
 pushd "%~dp0.." || goto fail
 set "zig_kit_dir=%CD%\..\zig-kit"
-where.exe git.exe >nul 2>nul || goto no_git
-if not exist "%zig_kit_dir%\build.zig" (
-    set "zig_kit_parent=%CD%\.."
-    if not exist "%zig_kit_parent%\" mkdir "%zig_kit_parent%\" || goto no_kit
-    echo Cloning zig-kit from GitHub main...
-    git.exe clone --filter=blob:none --branch main --single-branch https://github.com/ouraihub/zig-kit.git "%zig_kit_dir%" || goto no_kit
-) else (
-    pushd "%zig_kit_dir%" || goto no_kit
-    for /f "delims=" %%S in ('git.exe status --porcelain') do (popd & goto zig_kit_local)
-    echo Updating zig-kit from GitHub main...
-    git.exe pull --ff-only origin main || (popd & goto no_kit)
-    popd
-)
-goto zig_kit_ready
-:zig_kit_local
-echo zig-kit has local changes; using the existing checkout without pulling.
-:zig_kit_ready
-if not exist "%zig_kit_dir%\build.zig" goto no_kit
+set "kit_packages=%CD%\.zig-cache\kit-pkgs"
+set "kit_package=%kit_packages%\%zig_kit_hash%"
+set "kit_source_dir=%kit_package%"
 
-set "required_version=0.17.1"
 set "zig_path="
 if defined ZIG_EXE (
     for %%I in ("%ZIG_EXE%") do set "zig_path=%%~fI"
@@ -40,8 +28,24 @@ for /f "delims=" %%V in ('call "%zig_path%" version ^|^| echo ZIG_VERSION_FAILED
     set "zig_version=%%V"
 )
 if not "%zig_version%"=="%required_version%" goto wrong_zig
-set "curl_cache=%zig_kit_dir%\.zig-cache\curl"
-pushd "%zig_kit_dir%" || goto no_kit
+if /i "%DEV_LOCAL_KIT%"=="1" (
+    if not exist "%zig_kit_dir%\build.zig.zon" goto no_kit
+    if exist "%kit_package%\" rmdir /s /q "%kit_package%"
+    mkdir "%kit_package%" || goto no_kit
+    robocopy "%zig_kit_dir%" "%kit_package%" /E /XD .git .zig-cache zig-out dist >nul
+    if errorlevel 8 goto no_kit
+    set "zig_kit_source=local:%zig_kit_dir%"
+    set "kit_source_dir=%zig_kit_dir%"
+) else if not exist "%kit_package%\build.zig" (
+    echo Fetching locked zig-kit commit...
+    "%zig_path%" fetch --pkg-dir "%kit_packages%" "%zig_kit_url%" >nul || goto no_kit
+)
+if not exist "%kit_package%\build.zig" goto no_kit
+set "ZIG_LOCAL_PKG_DIR=%kit_packages%"
+echo zig-kit source: "%zig_kit_source%"
+echo zig-kit package: "%kit_package%"
+set "curl_cache=%CD%\.zig-cache\curl"
+pushd "%kit_source_dir%" || goto no_kit
 for %%I in (".zig-cache\curl") do set "curl_cache_absolute=%%~fI"
 popd
 set "ZIG_KIT_CURL_CACHE=%curl_cache_absolute%"
@@ -51,7 +55,7 @@ if not exist "%curl_cache%\c-ares-1.34.9-install\lib\libcares.a" goto build_tran
 goto transport_ready
 :build_transport
 echo curl dependencies are missing; building them with BAT...
-call %zig_kit_dir%\scripts\build-curl.bat "%curl_cache%" || goto no_transport
+call "%kit_source_dir%\scripts\build-curl.bat" "%curl_cache%" || goto no_transport
 if not exist "%curl_cache%\curl-8.23.0\include\curl\curl.h" goto no_transport
 if not exist "%curl_cache%\build-cares-1.34.9\lib\libcurl.a" goto no_transport
 if not exist "%curl_cache%\c-ares-1.34.9-install\lib\libcares.a" goto no_transport
@@ -79,7 +83,7 @@ if not exist "dist\licenses\" (
 )
 call :install "src\icons\LICENSE-LUCIDE" "dist\licenses\LICENSE-LUCIDE" || goto fail_root
 call :install "src\models\provider_logos\LICENSE" "dist\licenses\LICENSE-Provider-Logos" || goto fail_root
-call :install "..\zig-kit\src\ai\LICENSE-OMP-model-reference" "dist\licenses\LICENSE-OMP-model-reference" || goto fail_root
+call :install "%kit_source_dir%\src\ai\LICENSE-OMP-model-reference" "dist\licenses\LICENSE-OMP-model-reference" || goto fail_root
 call :install "%curl_cache%\curl-8.23.0\COPYING" "dist\licenses\LICENSE-curl" || goto fail_root
 call :install "%curl_cache%\c-ares-1.34.9\LICENSE.md" "dist\licenses\LICENSE-c-ares" || goto fail_root
 call :install "%stage%\bin\zig-desk.exe" "dist\zig-desk.exe" || goto fail_root

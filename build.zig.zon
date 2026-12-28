@@ -4,7 +4,10 @@
     .fingerprint = 0xcd04c7857663d9e1,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
-        .zig_kit = .{ .path = "../zig-kit" },
+        .zig_kit = .{
+            .url = "git+https://github.com/ouraihub/zig-kit.git#20dcff052ffdca7376afda8a7f60a89c61c7e049",
+            .hash = "zig_kit-0.0.1-oIoEIPLGGgAfrhgJPzJkBGhhIvQxGtScEXGoggu4gCdI",
+        },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "tests", "scripts" },
 }
