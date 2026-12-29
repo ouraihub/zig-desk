@@ -89,12 +89,8 @@ pub const Form = struct {
     /// LumaDesk `set_type`: a non-chat type drops reasoning, tools and pricing.
     pub fn setType(f: *Form, kind: ms.Purpose) void {
         if (f.s.model_type == kind) return;
-        f.s.model_type = kind;
-        if (kind == .chat) return;
-        f.s.reasoning_efforts = null;
-        f.s.reasoning_override = null;
-        f.s.supports_tools = null;
-        f.clearPricing();
+        f.s.setPurpose(kind);
+        if (kind != .chat) f.clearPricing();
     }
 
     /// Toggles one declared level, starting from the effective list so a reference prefill is

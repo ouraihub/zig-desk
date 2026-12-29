@@ -7,6 +7,7 @@ pub fn build(b: *std.Build) void {
     const http = kit.module("zig_kit_http");
     const design = kit.module("zig_kit_design");
     const note_editor = kit.module("zig_kit_note_editor");
+    const testing_ui = kit.module("zig_kit_testing");
     const nanoui = design.import_table.get("nanoui").?;
     const support = kit.module("zig_kit_support");
     const provider_presets = kit.module("zig_kit_provider_presets");
@@ -18,7 +19,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "zig_kit_support", .module = support },
             .{ .name = "zig_kit_design", .module = design },
             .{ .name = "zig_kit_provider_presets", .module = provider_presets },
-            .{ .name = "zig_kit_model_reference", .module = kit.module("zig_kit_model_reference") },
+            .{ .name = "zig_kit_ai_settings", .module = kit.module("zig_kit_ai_settings") },
             .{ .name = "zig_kit_search", .module = kit.module("zig_kit_search") },
             .{ .name = "zig_kit_ai", .module = kit.module("zig_kit_ai") },
         },
@@ -106,6 +107,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "nanoui", .module = nanoui },
             .{ .name = "platform_probe", .module = probe },
             .{ .name = "uia", .module = uia },
+            .{ .name = "zig_kit_testing", .module = testing_ui },
         },
     }) });
     const check = b.step("test", "Run native view tests offscreen");
@@ -117,6 +119,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "zig_kit_support", .module = support },
             .{ .name = "zig_kit_design", .module = design },
+            .{ .name = "zig_kit_testing", .module = testing_ui },
             .{ .name = "launcher", .module = launcher },
             .{ .name = "store", .module = store },
         },
@@ -125,7 +128,10 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("tests/locale_d0.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "zig_kit_design", .module = design }},
+        .imports = &.{
+            .{ .name = "zig_kit_design", .module = design },
+            .{ .name = "zig_kit_testing", .module = testing_ui },
+        },
     }) });
     check.dependOn(&b.addRunArtifact(locale_d0).step);
     const locale_tests = b.addTest(.{ .root_module = b.createModule(.{
@@ -142,6 +148,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "zig_kit_design", .module = design },
+            .{ .name = "zig_kit_testing", .module = testing_ui },
             .{ .name = "launcher", .module = launcher },
             .{ .name = "store", .module = store },
         },
@@ -180,6 +187,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "store", .module = store },
             .{ .name = "zig_kit_design", .module = design },
+            .{ .name = "zig_kit_testing", .module = testing_ui },
             .{ .name = "launcher", .module = launcher },
         },
     }) });
@@ -191,6 +199,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "store", .module = store },
             .{ .name = "zig_kit_design", .module = design },
+            .{ .name = "zig_kit_testing", .module = testing_ui },
             .{ .name = "zig_kit_http", .module = http },
             .{ .name = "launcher", .module = launcher },
         },
@@ -206,6 +215,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "store", .module = store },
             .{ .name = "zig_kit_design", .module = design },
+            .{ .name = "zig_kit_testing", .module = testing_ui },
             .{ .name = "zig_kit_http", .module = http },
             .{ .name = "launcher", .module = launcher },
         },
@@ -238,7 +248,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "launcher", .module = launcher },
-            .{ .name = "zig_kit_testing", .module = kit.module("zig_kit_testing") },
+            .{ .name = "zig_kit_testing", .module = testing_ui },
         },
     }) }));
     check.dependOn(&notes_tests.step);

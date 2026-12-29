@@ -13,7 +13,7 @@
 
 ## Windows 打包
 
-安装 Zig 0.17.1。运行打包脚本前，它会确保同级 `../zig-kit` checkout 存在并更新干净的 `main` 工作树；首次运行前需要能访问 GitHub。
+安装 Zig 0.17.1。默认从 GitHub 获取 `build.zig.zon` 锁定的 Zig Kit 提交；本地联调可显式设置 `DEV_LOCAL_KIT=1` 使用 `../zig-kit`，开发包缓存与正式包隔离。模型设置的校验、旧版配置读取和模型目录解析由 Kit 共享，数据库和 Windows 密钥保护仍由 Desk 管理。
 
 
 ```bat
@@ -29,4 +29,4 @@ scripts\build-app.bat
 | `none` | 保留缓存和中间产物 |
 | `full` | 额外清理已知的中间 EXE 和 PDB |
 
-zig-kit 的 `.zig-cache\curl` 原生依赖缓存不会被 zig-desk 的清理脚本删除。清理可单独运行 `scripts\clean.bat [none|light|full]`，默认 `full`。CI 可设置 `CI=true` 关闭暂停，或通过 `ZIG_EXE` 指定 Zig 的绝对路径。
+原生依赖缓存位于 Desk 的 `.zig-cache\curl`，清理后下次打包会重建。清理可单独运行 `scripts\clean.bat [none|light|full]`，默认 `full`。CI 可设置 `CI=true` 关闭暂停，或通过 `ZIG_EXE` 指定 Zig 的绝对路径。

@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .zig_kit = .{
-            .url = "git+https://github.com/ouraihub/zig-kit.git#20dcff052ffdca7376afda8a7f60a89c61c7e049",
-            .hash = "zig_kit-0.0.1-oIoEIPLGGgAfrhgJPzJkBGhhIvQxGtScEXGoggu4gCdI",
+            .url = "git+https://github.com/ouraihub/zig-kit.git#37c1dfe9a1348b93548a8e25d6d13bbe21888688",
+            .hash = "zig_kit-0.0.1-oIoEIPFvGwCcFhNTbs55cOYQgKUT9Q_KmkgeILMMZOYy",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "tests", "scripts" },

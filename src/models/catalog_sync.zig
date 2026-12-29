@@ -7,7 +7,8 @@ const Purpose = catalog.Purpose;
 const text = catalog.text;
 const validId = catalog.route_url.validId;
 const max_id_bytes = catalog.max_id_bytes;
-const max_settings_bytes = 16 * 1024;
+const max_settings_bytes = catalog.settings.max_bytes;
+const max_models = @import("zig_kit_ai_settings").contract.max_models;
 
 pub const Synced = struct { id: []const u8, purpose: Purpose };
 pub const Error = catalog.ApplyError;
@@ -27,7 +28,7 @@ pub fn addDiscovered(db: *const sqlite.Database, endpoint_id: []const u8, models
 }
 
 fn write(db: *const sqlite.Database, endpoint_id: []const u8, models: []const Synced, on: bool, bound: bool) (Error || error{CatalogLimit})!usize {
-    if (!validId(endpoint_id, max_id_bytes) or models.len > 10_000) return error.InvalidInput;
+    if (!validId(endpoint_id, max_id_bytes) or models.len > max_models) return error.InvalidInput;
     for (models) |m| if (!validId(m.id, max_id_bytes)) return error.InvalidInput;
     {
         var rows = try db.query("SELECT 1 FROM endpoints WHERE id=?1", &.{text(endpoint_id)});
@@ -73,7 +74,7 @@ fn write(db: *const sqlite.Database, endpoint_id: []const u8, models: []const Sy
                 var rows = try d.query("SELECT COUNT(*) FROM models WHERE endpoint_id=?1", &.{text(batch.endpoint_id)});
                 defer rows.deinit();
                 if (!try rows.next()) return error.ReadFailed;
-                if (try rows.integer(0) > 10_000) {
+                if (try rows.integer(0) > max_models) {
                     batch.over_limit.* = true;
                     return error.WriteFailed;
                 }
@@ -89,7 +90,7 @@ fn write(db: *const sqlite.Database, endpoint_id: []const u8, models: []const Sy
 /// Removes saved models of a route in one transaction, manual ones too (LumaDesk `edit_models`).
 /// A preferred model that goes is cleared first.
 pub fn removeModels(db: *const sqlite.Database, endpoint_id: []const u8, ids: []const []const u8) Error!void {
-    if (!validId(endpoint_id, max_id_bytes) or ids.len > 10_000) return error.InvalidInput;
+    if (!validId(endpoint_id, max_id_bytes) or ids.len > max_models) return error.InvalidInput;
     for (ids) |id| if (!validId(id, max_id_bytes)) return error.InvalidInput;
     const Batch = struct { endpoint_id: []const u8, ids: []const []const u8 };
     try db.transaction(Batch{ .endpoint_id = endpoint_id, .ids = ids }, struct {

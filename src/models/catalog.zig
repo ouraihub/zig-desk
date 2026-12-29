@@ -7,7 +7,9 @@ const Allocator = std.mem.Allocator;
 
 pub const creation = @import("provider_create.zig");
 pub const presets = @import("zig_kit_provider_presets");
-pub const Protocol = presets.Protocol;
+const ai_settings = @import("zig_kit_ai_settings");
+const contract = ai_settings.contract;
+pub const Protocol = contract.Protocol;
 pub const Kind = enum { provider, endpoint, key, model };
 pub const Ref = struct { kind: Kind, id: []const u8, parent: []const u8 = "" };
 
@@ -33,9 +35,9 @@ pub const Key = struct {
     enabled: bool,
 };
 pub const model_type = presets.model_type;
-pub const Purpose = model_type.Purpose;
+pub const Purpose = contract.Purpose;
 pub const Caps = @import("metadata.zig").Caps;
-pub const settings = @import("model_settings.zig");
+pub const settings = ai_settings.model;
 const sync = @import("catalog_sync.zig");
 
 pub const Model = struct {
@@ -106,11 +108,11 @@ pub const new_provider_enabled = false;
 pub const new_key_enabled = true;
 const new_model_manual = true;
 pub const key_mask = "********";
-pub const max_name_bytes = 256;
-const max_label_bytes = 256;
-pub const max_id_bytes = route_url.max_id_bytes;
+pub const max_name_bytes = contract.max_name_bytes;
+const max_label_bytes = contract.max_key_label_bytes;
+pub const max_id_bytes = contract.max_id_bytes;
 pub const max_secret_bytes = 16 * 1024;
-const max_settings_bytes = 16 * 1024;
+const max_settings_bytes = settings.max_bytes;
 
 const endpoint_enabled_column = "enabled";
 const default_endpoint_enabled_sql = "1";
@@ -486,15 +488,8 @@ fn validRef(ref: Ref) bool {
         (if (ref.kind == .provider) ref.parent.len == 0 else validId(ref.parent, max_id_bytes));
 }
 
-const isSpace = route_url.isSpace;
 const checkedText = route_url.checkedText;
 const validId = route_url.validId;
-
-pub fn validRequired(bytes: []const u8, max: usize) bool {
-    const view = checkedText(bytes, max) orelse return false;
-    var it = view.iterator();
-    while (it.nextCodepoint()) |cp| if (!isSpace(cp)) return true;
-    return false;
-}
+pub const validRequired = contract.validRequired;
 pub const route_url = presets.config;
 pub const preset = @import("metadata.zig").preset;

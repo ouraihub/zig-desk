@@ -89,7 +89,15 @@ fn problem(c: *ui.Context, d: *const Draft, id: []const u8) []const u8 {
             c.print("第 {d} 档 · {s}：请输入有效数字", .{ i + 1, b.field })
         else
             c.print("{s}：请输入正整数", .{b.field}),
-        .ok => |s| if (ms.check(s, id)) |i| i.message() else "",
+        .ok => |s| if (ms.check(s, id)) |issue| switch (issue) {
+            .label => "模型名称和分组最多 80 个字符，且不含控制字符",
+            .zero_limit => "上下文、输入和输出上限必须大于零",
+            .input_over_context => "最大输入不能超过上下文窗口",
+            .output_over_context => "输出上限（默认 4096）必须小于上下文窗口",
+            .chat_only => "推理、工具和聊天计费只适用于聊天模型",
+            .efforts => "推理强度不能为空或含不支持的档位",
+            .pricing => "价格须为 USD/CNY、0 起始升序的 1 至 8 档，单价须为 0 至 1000000 的有限数值",
+        } else "",
     };
 }
 

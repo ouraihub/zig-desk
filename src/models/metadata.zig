@@ -1,6 +1,6 @@
 //! Project display metadata when loading the catalog, not during drawing.
 const std = @import("std");
-const settings = @import("model_settings.zig");
+const settings = @import("zig_kit_ai_settings").model;
 const Purpose = settings.Purpose;
 
 /// Effective capabilities: explicit declarations, then the exact reference entry (LumaKit
@@ -44,13 +44,7 @@ pub fn withPurpose(a: std.mem.Allocator, json: []const u8, kind: Purpose) error{
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     var s = try settings.decode(arena.allocator(), json);
-    s.model_type = kind;
-    if (kind != .chat) {
-        s.supports_tools = null;
-        s.reasoning_override = null;
-        s.reasoning_efforts = null;
-        s.pricing = null;
-    }
+    s.setPurpose(kind);
     return settings.encode(s, a, "");
 }
 
