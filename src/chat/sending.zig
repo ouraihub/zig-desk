@@ -44,11 +44,12 @@ pub fn send(s: *State, data: *store.Data, a: Allocator, wake: ?worker.Wake, retr
     const files = if (original) |entry| try extras.attachments(aa, .turn, entry.turn) else if (s.selected) |id| try extras.attachments(aa, .draft, id) else &.{};
     if (input.len == 0 and files.len == 0) return error.EmptyMessage;
     try messages.append(aa, try adjuncts.message(aa, input, files, model.display.supports_vision));
-    var options = try model.options(messages.items, choice.effort);
+    const target = try model.resolve(saved, s.catalog_generation orelse 0);
+    var options = try model.options(target, messages.items, choice.effort);
     options.web_search = web;
     const image_key = if (original) |entry| try extras.imageModel(aa, entry.id) else s.snapshot.image_model;
     var painting: ?worker.Painting = if (image_key) |key| blk: {
-        if (model.settings.supports_tools == false) return error.ImageUnavailable;
+        if (target.profile.features.tools == false) return error.ImageUnavailable;
         const image = models.find(try models.list(aa, saved, .image), key) orelse return error.ImageUnavailable;
         break :blk .{
             .url = image.route.base_url,
@@ -59,7 +60,12 @@ pub fn send(s: *State, data: *store.Data, a: Allocator, wake: ?worker.Wake, retr
     defer if (painting) |p| if (p.secret) |key| key.deinit();
     options.generation = painting != null;
     try wire.validate(options);
-    var secret = try credential(data, a, saved, model.route.id);
+    const endpoint = target.route.binding.endpoint;
+    var secret = switch (endpoint.credential) {
+        .enabled => |key| try data.models().openKey(a, .{ .kind = .key, .id = key.id, .parent = endpoint.id }),
+        .anonymous => null,
+        .missing, .all_disabled => return error.NoEnabledKey,
+    };
     defer if (secret) |key| key.deinit();
     if (secret) |key| {
         var authenticated = options;

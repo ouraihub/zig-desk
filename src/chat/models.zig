@@ -4,6 +4,7 @@ const catalog = @import("store").model_catalog;
 const panel = @import("zig_kit_ai_ui");
 const wire = @import("zig_kit_ai");
 const model_settings = catalog.settings;
+const model_provider = @import("zigui_model_provider");
 const Allocator = std.mem.Allocator;
 const Choice = @import("store").chat_storage.Choice;
 
@@ -50,20 +51,54 @@ pub const Model = struct {
     settings: model_settings.Settings,
     display: panel.Model,
 
-    pub fn options(m: Model, messages: []const wire.Message, effort: ?[]const u8) !wire.Options {
-        if (!validEffort(m.display, effort)) return error.InvalidEffort;
+    pub fn resolve(m: Model, saved: catalog.Snapshot, generation: u64) !model_provider.selection.Target {
         const s = m.settings;
-        const context = s.contextWindow(m.source.model_id) orelse model_settings.default_context;
-        const output = s.outputLimit();
-        if (output >= context) return error.InvalidBudget;
+        const id = m.source.model_id;
+        const ep = m.route;
+        const protocol = std.meta.stringToEnum(model_provider.Protocol, @tagName(ep.protocol)).?;
+        return model_provider.selection.resolve(.{
+            .revision = generation,
+            .url = ep.base_url,
+            .protocol = protocol,
+            .model = id,
+            .binding = .{ .endpoint = .{
+                .provider_id = ep.provider_id,
+                .id = ep.id,
+                .credential = if (saved.enabledKey(ep.id)) |key|
+                    .{ .enabled = .{ .id = key.id, .endpoint_id = key.endpoint_id } }
+                else if (saved.primaryKey(ep.id) != null)
+                    .all_disabled
+                else
+                    .anonymous,
+            } },
+        }, .{
+            .features = .{
+                .vision = m.display.supports_vision,
+                .tools = s.supports_tools,
+                .streaming = s.supports_streaming,
+                .reasoning = m.display.efforts.len != 0,
+            },
+            .context_window = s.contextWindow(id) orelse model_settings.default_context,
+            .max_input = s.max_input,
+            .max_output = s.outputLimit(),
+        }, null, .empty) catch |err| switch (err) {
+            error.KeysDisabled => return error.NoEnabledKey,
+            else => return err,
+        };
+    }
+
+    pub fn options(m: Model, target: model_provider.selection.Target, messages: []const wire.Message, effort: ?[]const u8) !wire.Options {
+        if (!validEffort(m.display, effort)) return error.InvalidEffort;
+        const output = target.profile.max_output.?;
+        const budget = target.profile.inputBudget(output) catch return error.InvalidBudget;
         return .{
             .protocol = m.route.protocol,
-            .base_url = m.route.base_url,
-            .model = m.source.model_id,
+            .base_url = target.route.url,
+            .model = target.route.model,
             .messages = messages,
-            .stream = s.supports_streaming orelse true,
+            .stream = target.profile.features.streaming orelse true,
             .max_output = output,
-            .max_input = @min(s.max_input orelse context, context - output),
+            .max_input = budget.?,
             .effort = effort,
         };
     }

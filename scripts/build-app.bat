@@ -9,7 +9,7 @@ set "zig_kit_source=github:37c1dfe9a1348b93548a8e25d6d13bbe21888688"
 if /i not "%clean_mode%"=="none" if /i not "%clean_mode%"=="light" if /i not "%clean_mode%"=="full" goto usage
 pushd "%~dp0.." || goto fail
 set "zig_kit_dir=%CD%\..\zig-kit"
-set "kit_packages=%CD%\.zig-cache\kit-pkgs"
+set "kit_packages=%CD%\.zig-cache\desk-pkgs"
 if /i "%DEV_LOCAL_KIT%"=="1" set "kit_packages=%CD%\.zig-cache\kit-pkgs-dev"
 set "kit_package=%kit_packages%\%zig_kit_hash%"
 set "kit_source_dir=%kit_package%"
@@ -28,6 +28,8 @@ for /f "delims=" %%V in ('call "%zig_path%" version ^|^| echo ZIG_VERSION_FAILED
     set "zig_version=%%V"
 )
 if not "%zig_version%"=="%required_version%" goto wrong_zig
+findstr /L /C:"git+https://github.com/ouraihub/zig-kit.git#%zig_kit_source:~7%" build.zig.zon >nul || goto lock_mismatch
+findstr /L /C:"%zig_kit_hash%" build.zig.zon >nul || goto lock_mismatch
 set "ZIG_LOCAL_PKG_DIR=%kit_packages%"
 if /i "%DEV_LOCAL_KIT%"=="1" (
     if not exist "%zig_kit_dir%\build.zig.zon" goto no_kit
@@ -38,9 +40,11 @@ if /i "%DEV_LOCAL_KIT%"=="1" (
     set "zig_kit_source=local:%zig_kit_dir%"
     set "kit_source_dir=%zig_kit_dir%"
 ) else (
-    "%zig_path%" build --fetch=all || goto no_kit
+    "%zig_path%" build --fetch=all --cache-poison=poisoned || goto no_packages
 )
 if not exist "%kit_package%\build.zig" goto no_kit
+echo ZigUI source and package from build.zig.zon:
+findstr /L /C:"github.com/ouraihub/zigui.git#" /C:"zigui-0." build.zig.zon || goto lock_mismatch
 echo zig-kit source: "%zig_kit_source%"
 echo zig-kit package: "%kit_package%"
 set "curl_cache=%CD%\.zig-cache\curl"
@@ -60,7 +64,7 @@ set "stage=zig-out\acceptance-release"
 set "phase=build and test"
 echo [1/3] Checking, testing, and building Windows x64 ReleaseSafe...
 "%zig_path%" fmt --check build.zig src tests || goto fail_root
-"%zig_path%" build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseSafe --prefix "%stage%" test install --summary all || goto fail_root
+"%zig_path%" build --cache-poison=poisoned -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseSafe --prefix "%stage%" test install --summary all || goto fail_root
 
 set "phase=offscreen smoke"
 echo [2/3] Running offscreen smoke tests...
@@ -141,6 +145,12 @@ echo ERROR: Expected Zig %required_version% from "%zig_path%". 1>&2
 goto fail_root
 :no_git
 echo ERROR: git.exe is required to fetch the pinned zig-kit checkout. 1>&2
+goto fail_root
+:lock_mismatch
+echo ERROR: Missing ZigUI dependency or stale Kit pin. Check build.zig.zon. 1>&2
+goto fail_root
+:no_packages
+echo ERROR: Could not fetch the locked Desk dependencies. 1>&2
 goto fail_root
 :no_kit
 echo ERROR: Could not fetch the pinned zig-kit repository. Check GitHub access and the local sibling path. 1>&2

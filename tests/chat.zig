@@ -296,7 +296,11 @@ fn serve(listener: *std.Io.net.Server, proceed: *const std.atomic.Value(bool), h
             "data: {\"choices\":[{\"delta\":{\"content\":\"回环回答\"}}]}\n\n");
         try w.flush();
         if (attempt == 1) {
-            try testing.expectError(error.EndOfStream, r.takeByte());
+            // An aborted WinHTTP stream can close with TCP reset rather than FIN.
+            if (r.takeByte()) |_| return error.UnexpectedDataAfterCancel else |err| switch (err) {
+                error.EndOfStream => {},
+                error.ReadFailed => if (reader.err.? != error.ConnectionResetByPeer) return reader.err.?,
+            }
             continue;
         }
         while (!proceed.load(.acquire)) try io.sleep(.fromMilliseconds(5), .awake);

@@ -20,6 +20,6 @@
 ## 构建与依赖
 
 - Zig 版本固定为 0.17.1。构建和测试入口见 `scripts/build-app.bat`。
-- zig-desk 使用同级 `../zig-kit` 相对路径依赖。打包前脚本确保 checkout 存在；若干净则 fast-forward 更新 `main`，若有本地改动则提示并使用当前 checkout，不覆盖工作。此为本地预览策略；正式 CI 必须显式 checkout sibling 仓库，并记录实际 zig-kit commit。
-- curl/c-ares 是包外原生依赖，由 `zig-kit/scripts/build-curl.bat` 下载、校验和编译，缓存位于 zig-kit 的 `.zig-cache/curl`。先准备该缓存，再运行 Zig 测试/构建/smoke/安装。项目缓存脚本不应删除 zig-kit 的共享依赖缓存。
+- 正式构建从 `build.zig.zon` 获取 ZigUI 和 Zig Kit 的精确提交及包哈希，不依赖同级仓库。只有 `DEV_LOCAL_KIT=1` 使用同级 Kit 预览，不能作为发布验收。
+- Kit 的 curl/c-ares 由 `scripts/build-app.bat` 调用 Kit 脚本下载、校验和编译，缓存位于 Desk 的 `.zig-cache/curl`。单独运行 Zig 测试时设置 `ZIG_KIT_CURL_CACHE=.zig-cache/curl`，切换缓存后用 `--cache-poison=poisoned` 重新配置。
 - 清理和安装脚本不得删除用户数据；新增清理范围前检查路径、junction/reparse point 和保留产物。

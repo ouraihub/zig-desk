@@ -1,6 +1,7 @@
 //! Main-thread catalog refresh; one existing detection worker at a time.
 const std = @import("std");
 const store = @import("store");
+const provider = @import("zigui_model_provider");
 const detection = @import("../models/detection_job.zig");
 const log = @import("zig_kit_support").diagnostics;
 const catalog = store.model_catalog;
@@ -83,10 +84,7 @@ pub const State = struct {
     }
 
     fn consume(s: *State, data: *store.Data, a: Allocator, route: catalog.Endpoint) bool {
-        defer {
-            s.detection_state.notice = null;
-            s.detection_state.freeCandidates();
-        }
+        defer s.detection_state.discard();
         const result = s.detection_state.notice orelse {
             s.failure(.worker_start_failed, null);
             return false;
@@ -134,8 +132,7 @@ pub const State = struct {
     }
 
     fn clear(s: *State) void {
-        s.detection_state.notice = null;
-        s.detection_state.freeCandidates();
+        s.detection_state.discard();
         if (s.snapshot) |*saved| saved.deinit();
         s.snapshot = null;
     }
@@ -143,8 +140,8 @@ pub const State = struct {
 
 fn eligible(saved: catalog.Snapshot, route: catalog.Endpoint) bool {
     if (!route.enabled) return false;
-    for (saved.providers) |provider| {
-        if (eql(u8, provider.id, route.provider_id)) return provider.enabled;
+    for (saved.providers) |entry| {
+        if (eql(u8, entry.id, route.provider_id)) return entry.enabled;
     }
     return false;
 }
@@ -156,7 +153,9 @@ fn merge(data: *store.Data, a: Allocator, route: catalog.Endpoint, ids: []const 
     defer a.free(candidates);
     for (candidates, ids) |*candidate, id| candidate.* = .{
         .id = id,
-        .purpose = catalog.model_type.infer(id),
+        .purpose = switch (provider.inferModelPurpose(id)) {
+            inline else => |kind| @field(catalog.Purpose, @tagName(kind)),
+        },
     };
     return try db.addDiscovered(route.id, candidates);
 }

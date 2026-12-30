@@ -3,6 +3,7 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const ui = b.dependency("zigui", .{ .target = target, .optimize = optimize });
     const kit = b.dependency("zig_kit", .{ .target = target, .optimize = optimize, .transport = true });
     const http = kit.module("zig_kit_http");
     const design = kit.module("zig_kit_design");
@@ -71,6 +72,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "zig_kit_design", .module = design },
             .{ .name = "zig_kit_support", .module = support },
             .{ .name = "zig_kit_model_discovery", .module = kit.module("zig_kit_model_discovery") },
+            .{ .name = "zigui_model_provider", .module = ui.module("zigui_model_provider") },
+            .{ .name = "zigui_ai", .module = ui.module("zigui_ai") },
             .{ .name = "zig_kit_note", .module = kit.module("zig_kit_note") },
             .{ .name = "zig_kit_note_editor", .module = note_editor },
             .{ .name = "zig_kit_ai", .module = kit.module("zig_kit_ai") },

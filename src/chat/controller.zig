@@ -35,6 +35,7 @@ pub const State = struct {
     draft_dirty: bool = false,
     draft_tokens: ?u64 = 0,
     media_job: ?*Media = null,
+    paste_sequence: ?u32 = null,
     thumbnails: ThumbnailCache = .{},
     preview: ?struct { value: @import("media.zig").Preview, allocator: Allocator } = null,
     preview_generation: u64 = 0,
@@ -94,7 +95,7 @@ pub const State = struct {
         var thumbnails: [ThumbnailCache.capacity]panel.Thumbnail = undefined;
         snapshot.thumbnails = s.thumbnails.project(&thumbnails);
         snapshot.thumbnail_loading = s.thumbnails.task != null;
-        snapshot.cancelling = if (s.job) |j| j.cancel.load(.acquire) else false;
+        snapshot.cancelling = if (s.job) |j| j.cancel.isCanceled() else false;
         snapshot.save_failed = if (s.run) |r| r.terminal != null else false;
         var rounds: [wire.Activity.round_limit]wire.Activity.Round = undefined;
         if (s.run) |*r| if (s.selected == r.conversation) {
@@ -111,7 +112,17 @@ pub const State = struct {
             };
             snapshot.entries = entries;
         };
-        return s.view.draw(c, roles, snapshot, width);
+        const field = s.view.draft.last_id;
+        const paste = field != 0 and c.focus == field and !s.view.draft_marked and s.view.layer == .none and
+            !snapshot.busy and !snapshot.picking and !snapshot.save_failed and s.preview == null and
+            s.pending == null and !s.close_requested and !c.input.repeat and c.shortcut(.{ .key = 'v', .ctrl = true });
+        const intent = s.view.draw(c, roles, snapshot, width);
+        if (paste and intent == null) {
+            s.paste_sequence = @import("media_windows.zig").pngSequence() orelse return null;
+            return .{ .pick_attachment = .image };
+        }
+        if (intent != null and intent.? == .pick_attachment) s.paste_sequence = null;
+        return intent;
     }
 
     pub fn refresh(s: *State, data: *store.Data, a: Allocator, generation: u64) void {
@@ -224,6 +235,7 @@ pub const State = struct {
         s.thumbnails.drain(s.snapshot);
         // Apply borrowed model choices before a completed refresh replaces the catalog arena.
         defer s.drainModelRefresh(data, a, wake);
+        defer s.paste_sequence = null;
         const pending = s.pending;
         s.pending = null;
         const save_draft = s.draft_dirty and !s.view.draft_marked;
@@ -381,7 +393,10 @@ pub const State = struct {
             },
             .pick_attachment => |kind| {
                 if (s.snapshot.draft_attachments.len >= 4) return error.InvalidInput;
-                s.media_job = try Media.startPick(a, data.io, if (kind == .image) .image else .document, 1024 * 1024, wake);
+                s.media_job = if (s.paste_sequence) |sequence|
+                    try Media.startPaste(a, data.io, sequence, wake)
+                else
+                    try Media.startPick(a, data.io, if (kind == .image) .image else .document, 1024 * 1024, wake);
                 return;
             },
             .preview_media => |ref| {
@@ -407,7 +422,7 @@ pub const State = struct {
         return id;
     }
     pub fn stop(s: *State) void {
-        if (s.job) |j| j.cancel.store(true, .release);
+        if (s.job) |j| j.cancel.cancel();
     }
     fn receive(s: *State, data: *store.Data, a: Allocator) void {
         const j = s.job orelse return;

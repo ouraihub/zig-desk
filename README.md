@@ -11,9 +11,13 @@
 
 右键点击笔记可从正文生成名称、修改笔记库显示名、用系统默认应用打开已保存的文件、收藏、导出 Markdown 副本或删除。删除已保存的笔记只移除笔记库条目，不会删除原文件。
 
+## 对话附件
+
+在输入框按 Ctrl+V 可添加剪贴板中的 PNG（单张最大 4 MiB）。有纯文本时优先粘贴文字；只提供位图的应用请改用「上传图片附件」。粘贴只加入草稿，不自动发送。
+
 ## Windows 打包
 
-安装 Zig 0.17.1。默认从 GitHub 获取 `build.zig.zon` 锁定的 Zig Kit 提交；本地联调可显式设置 `DEV_LOCAL_KIT=1` 使用 `../zig-kit`，开发包缓存与正式包隔离。模型设置的校验、旧版配置读取和模型目录解析由 Kit 共享，数据库和 Windows 密钥保护仍由 Desk 管理。
+安装 Zig 0.17.1。默认从 GitHub 获取 `build.zig.zon` 锁定的 ZigUI 和 Zig Kit 提交；本地联调可显式设置 `DEV_LOCAL_KIT=1` 使用 `../zig-kit`，开发包缓存与正式包隔离。聊天选路和输入预算由 `zigui_model_provider` 解析，单次推理由 `zigui_ai` 发送。Desk 继续管理 SQLite、Windows 密钥、历史与生图循环，Kit 仍提供设置、模型探测、专用生图、主动搜索和界面等能力。
 
 
 ```bat

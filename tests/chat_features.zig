@@ -197,6 +197,21 @@ fn finishChat(l: *Launcher) !void {
     return error.ChatDidNotFinish;
 }
 
+fn expectTools(tools: []const std.json.Value) !void {
+    try testing.expectEqual(2, tools.len);
+    var search = false;
+    var image = false;
+    for (tools) |item| {
+        const kind = item.object.get("type").?.string;
+        if (std.mem.eql(u8, kind, "web_search")) search = true;
+        if (std.mem.eql(u8, kind, "function")) {
+            try testing.expectEqualStrings("generate_image", item.object.get("name").?.string);
+            image = true;
+        }
+    }
+    try testing.expect(search and image);
+}
+
 fn serveImageOutcomes(listener: *std.Io.net.Server) !void {
     const text_reply = "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[" ++
         "{\"type\":\"output_text\",\"text\":\"Text only\"}]}]}";
@@ -224,8 +239,7 @@ fn serveImageOutcomes(listener: *std.Io.net.Server) !void {
         if (step != 2) {
             const document = try std.json.parseFromSlice(std.json.Value, a, request, .{});
             defer document.deinit();
-            const tools = document.value.object.get("tools").?.array.items;
-            try testing.expectEqualStrings("generate_image", tools[1].object.get("name").?.string);
+            try expectTools(document.value.object.get("tools").?.array.items);
             if (step == 3) {
                 const input = document.value.object.get("input").?.array.items;
                 const output = input[input.len - 1].object;
@@ -274,9 +288,7 @@ fn serve(listener: *std.Io.net.Server) !void {
         } else {
             const input = body.get("input").?.array.items;
             try testing.expect(std.mem.indexOf(u8, input[0].object.get("content").?.string, "fixture attachment") != null);
-            const tools = body.get("tools").?.array.items;
-            try testing.expectEqualStrings("web_search", tools[0].object.get("type").?.string);
-            try testing.expectEqualStrings("generate_image", tools[1].object.get("name").?.string);
+            try expectTools(body.get("tools").?.array.items);
             if (step == 2) {
                 try testing.expectEqualStrings("call_1", input[2].object.get("call_id").?.string);
                 try testing.expectEqualStrings("Image generated and saved.", input[2].object.get("output").?.string);

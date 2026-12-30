@@ -8,6 +8,7 @@ const kit = design.native.kit;
 const Roles = design.theme.Roles;
 const space = design.tokens.space;
 const catalog = @import("store").model_catalog;
+const provider = @import("zigui_model_provider");
 const model_type = catalog.model_type;
 const Purpose = catalog.Purpose;
 const Editor = @import("editor.zig").Editor;
@@ -32,7 +33,9 @@ pub const State = struct {
 
     pub fn init(a: std.mem.Allocator, endpoint_id: []const u8, ids: []const []const u8, snapshot: ?catalog.Snapshot) error{OutOfMemory}!State {
         const types = try a.alloc(Purpose, ids.len);
-        for (ids, types) |id, *kind| kind.* = model_type.infer(id);
+        for (ids, types) |id, *kind| kind.* = switch (provider.inferModelPurpose(id)) {
+            inline else => |purpose| @field(Purpose, @tagName(purpose)),
+        };
         if (snapshot) |s| for (s.models) |model| {
             if (!std.mem.eql(u8, model.endpoint_id, endpoint_id)) continue;
             const saved = model.purpose orelse continue;

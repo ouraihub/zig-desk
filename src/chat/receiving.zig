@@ -18,9 +18,10 @@ pub fn finish(s: *State, data: *store.Data, a: std.mem.Allocator) void {
     var sources: [32]storage.extras.Source = undefined;
     var count: usize = 0;
     if (done.result == .success) {
-        var it = done.result.success.response.sources.iterator();
-        while (it.next()) |source| : (count += 1)
-            sources[count] = .{ .url = source.url, .title = source.title };
+        const list = &done.result.success.response.sources;
+        count = list.len;
+        for (list.entries[0..count], sources[0..count]) |item, *source|
+            source.* = .{ .url = list.bytes[item.url..item.end], .title = list.bytes[item.title..item.title_end] };
     }
     var rounds: [panel.Activity.round_limit]panel.Activity.Round = undefined;
     State.db(data).finishWith(

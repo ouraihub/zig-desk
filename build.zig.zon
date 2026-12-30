@@ -8,6 +8,10 @@
             .url = "git+https://github.com/ouraihub/zig-kit.git#37c1dfe9a1348b93548a8e25d6d13bbe21888688",
             .hash = "zig_kit-0.0.1-oIoEIPFvGwCcFhNTbs55cOYQgKUT9Q_KmkgeILMMZOYy",
         },
+        .zigui = .{
+            .url = "git+https://github.com/ouraihub/zigui.git#23e642ba1e8f8c0268972a0ced587d876aed5919",
+            .hash = "zigui-0.0.2-1rDEsAQKFQcTnCi-3AO0pT0zvDD7HTwVnD9K8cFdbxt2",
+        },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "tests", "scripts" },
 }

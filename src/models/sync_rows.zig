@@ -6,6 +6,7 @@ const kit = design.native.kit;
 const Roles = design.theme.Roles;
 const space = design.tokens.space;
 const catalog = @import("store").model_catalog;
+const provider = @import("zigui_model_provider");
 const model_type = catalog.model_type;
 const Editor = @import("editor.zig").Editor;
 const compact = @import("controls.zig").compact;
@@ -34,18 +35,23 @@ pub fn list(e: *Editor, c: *ui.Context, r: Roles, state: *dialog.State) ?Editor.
     var intent: ?Editor.Intent = null;
     for (groups, 0..) |name, index| {
         var count: usize = 0;
-        for (state.ids, 0..) |id, i| count += @intFromBool(state.shown(i) and same(model_type.group(id), name));
+        for (state.ids, 0..) |id, i| count += @intFromBool(state.shown(i) and same(groupLabel(id), name));
         const folded = !searching and state.folded.contains(name);
         if (header(c, r, name, count, folded, index == 0)) {
             if (folded) _ = state.folded.remove(name) else state.folded.put(state.allocator, name, {}) catch {};
         }
         if (folded) continue;
         for (state.ids, 0..) |id, i| {
-            if (!state.shown(i) or !same(model_type.group(id), name)) continue;
+            if (!state.shown(i) or !same(groupLabel(id), name)) continue;
             if (row(e, c, r, state, i)) |next| intent = next;
         }
     }
     return intent;
+}
+
+fn groupLabel(id: []const u8) []const u8 {
+    const prefix = provider.modelGroup(id);
+    return if (prefix.len == 0) "其他" else prefix;
 }
 
 /// Group names of shown models, sorted, borrowed from `state.ids`.
@@ -53,7 +59,7 @@ fn collect(c: *ui.Context, state: *const dialog.State) ![]const []const u8 {
     var names: std.ArrayList([]const u8) = .empty;
     for (state.ids, 0..) |id, i| {
         if (!state.shown(i)) continue;
-        const name = model_type.group(id);
+        const name = groupLabel(id);
         for (names.items) |seen| {
             if (same(seen, name)) break;
         } else try names.append(c.alloc(), name);

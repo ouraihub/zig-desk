@@ -8,6 +8,7 @@ const kit = design.native.kit;
 const Roles = design.theme.Roles;
 const space = design.tokens.space;
 const catalog = @import("store").model_catalog;
+const provider = @import("zigui_model_provider");
 const model_type = catalog.model_type;
 const Editor = @import("editor.zig").Editor;
 const compact = @import("controls.zig").compact;
@@ -64,7 +65,7 @@ pub const State = struct {
 };
 
 pub fn groupOf(model: catalog.Model) []const u8 {
-    return model.group_name orelse model_type.prefix(model.model_id);
+    return model.group_name orelse provider.modelGroup(model.model_id);
 }
 
 fn shown(s: *const State, model: catalog.Model) bool {

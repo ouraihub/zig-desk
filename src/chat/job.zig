@@ -2,7 +2,7 @@
 const std = @import("std");
 const wire = @import("zig_kit_ai");
 const support = @import("zig_kit_support");
-const log = support.diagnostics;
+const round = @import("round.zig");
 const App = @import("zig_kit_design").native.App;
 const Allocator = std.mem.Allocator;
 
@@ -10,58 +10,12 @@ pub const Wake = @import("../search/job.zig").Wake;
 const images = wire.image_generation;
 const media = @import("media.zig");
 const journal = @import("journal.zig");
-pub const Completion = struct { result: Result, details: journal.Journal = .{} };
+pub const Completion = struct { result: round.Result, details: journal.Journal = .{} };
 pub const Painting = struct {
     url: []const u8,
     model: []const u8,
     secret: ?*support.secrets.Secret,
 };
-
-pub const Result = union(enum) {
-    success: struct {
-        response: wire.Result,
-        image: enum { normal, not_called, failed } = .normal,
-    },
-    failure: log.Code,
-    status: u16,
-    cancelled,
-    timeout,
-
-    pub fn terminal(result: Result) log.Outcome {
-        return switch (result) {
-            .success => .completed,
-            .failure => |code| .{ .failed = code },
-            .status => |code| .{ .http_status = code },
-            .cancelled => .cancelled,
-            .timeout => .timeout,
-        };
-    }
-
-    pub fn notice(result: Result) []const u8 {
-        return switch (result) {
-            .success => |ok| switch (ok.image) {
-                .normal => "",
-                .not_called => "已开启生图，但聊天模型没有调用生图工具。请换支持工具调用的聊天模型，再发送一次。",
-                .failed => "已调用生图工具，但没有得到可保存的图片。请检查生图模型的线路、密钥及额度。",
-            },
-            .status => |code| statusNotice(code),
-            .failure => "模型请求失败或回复不完整。",
-            .cancelled => "已停止生成。",
-            .timeout => "模型请求超时。",
-        };
-    }
-};
-
-pub fn statusNotice(code: u16) []const u8 {
-    return switch (code) {
-        400, 422 => "模型服务拒绝了请求参数，请检查模型配置和推理档位。",
-        401, 403 => "模型服务拒绝授权，请检查线路密钥和模型权限。",
-        404 => "模型服务未找到接口或模型，请检查线路地址、协议和模型 ID。",
-        429 => "模型服务限制了请求频率或额度，请检查服务商账户。",
-        500...599 => "模型服务返回服务器错误，请稍后重试。",
-        else => "模型服务拒绝请求，具体状态见诊断详情。",
-    };
-}
 
 const capacity = 256 * 1024;
 const retry_interval: std.Io.Duration = .fromMilliseconds(20);
@@ -77,7 +31,7 @@ pub const Job = struct {
     image_ack: std.atomic.Value(u8) = .init(0),
     drawing_phase: std.atomic.Value(DrawingPhase) = .init(.waiting),
     wake: ?Wake,
-    cancel: std.atomic.Value(bool) = .init(false),
+    cancel: @import("zigui_ai").CancelToken = .{},
     done: std.atomic.Value(bool) = .init(false),
     stop: std.atomic.Value(bool) = .init(false),
     wake_pending: std.atomic.Value(bool) = .init(false),
@@ -85,7 +39,7 @@ pub const Job = struct {
     bytes: [capacity]u8 = undefined,
     len: usize = 0,
     thread: std.Thread = undefined,
-    result: Result = undefined,
+    result: round.Result = undefined,
     details: journal.Journal = .{}, // Protected by mutex until join.
     deadline: std.Io.Clock.Timestamp = undefined,
     sink_timeout: bool = false,
@@ -119,26 +73,13 @@ pub const Job = struct {
         painting: ?Painting,
         wake: ?Wake,
     ) !*Job {
-        if (options.key != null) return error.InvalidInput;
+        if (options.generation != (painting != null)) return error.InvalidInput;
         const j = try a.create(Job);
         errdefer a.destroy(j);
         var arena = std.heap.ArenaAllocator.init(a);
         errdefer arena.deinit();
         const aa = arena.allocator();
-        var owned = options;
-        owned.base_url = try aa.dupe(u8, options.base_url);
-        owned.model = try aa.dupe(u8, options.model);
-        owned.effort = if (options.effort) |effort| try aa.dupe(u8, effort) else null;
-        const messages = try aa.alloc(wire.Message, options.messages.len);
-        for (messages, options.messages) |*dst, src| {
-            const attached = try aa.alloc(wire.Image, src.images.len);
-            for (attached, src.images) |*image, item| image.* = .{
-                .mime = try aa.dupe(u8, item.mime),
-                .data = try aa.dupe(u8, item.data),
-            };
-            dst.* = .{ .role = src.role, .text = try aa.dupe(u8, src.text), .images = attached };
-        }
-        owned.messages = messages;
+        const owned = try round.snapshot(aa, options);
         const owned_painting: ?Painting = if (painting) |p| .{
             .url = try aa.dupe(u8, p.url),
             .model = try aa.dupe(u8, p.model),
@@ -159,22 +100,21 @@ pub const Job = struct {
         }
     }
 
-    fn execute(j: *Job) Result {
-        var options = j.options;
-        options.key = if (j.secret) |secret| secret.borrow() else null;
+    fn execute(j: *Job) round.Result {
         var calls: [wire.Activity.image_limit]wire.ImageExchange = undefined;
-        var sources: wire.Sources = .{};
+        var sources: round.Sources = .{};
         for (0..wire.Activity.image_limit + 1) |i| {
-            options.image_exchange = calls[0..i];
-            options.generation = j.painting != null and i < calls.len;
             const slot = j.recordRound(.{});
-            var result = j.round(options);
+            j.deadline = .fromNow(j.io, .{ .clock = .awake, .raw = wire.request_timeout });
+            var result = round.send(j.io, &j.cancel, j.options, j.secret, calls[0..i], &sources, .{
+                .ptr = j,
+                .on_text = append,
+            }, &j.sink_timeout);
             if (result != .success) return result;
             const reply = &result.success.response;
             j.mutex.lockUncancelable(j.io);
             j.details.rounds[slot].usage = reply.usage;
             j.mutex.unlock(j.io);
-            sources.merge(&reply.sources);
             const call = reply.image_call orelse {
                 reply.sources = sources;
                 if (j.painting != null) {
@@ -200,7 +140,7 @@ pub const Job = struct {
             j.details.rounds[tool_slot].outcome = outcome;
             j.mutex.unlock(j.io);
             calls[i] = .{ .call = call, .succeeded = outcome == .saved };
-            if (j.cancel.load(.acquire)) return .cancelled;
+            if (j.cancel.isCanceled()) return .cancelled;
             if (j.image_ack.load(.acquire) == 2) return .{ .failure = .storage_write_failed };
             j.setDrawingPhase(.continuing);
         }
@@ -232,7 +172,7 @@ pub const Job = struct {
             .key = if (p.secret) |key| key.borrow() else null,
             .prompt = call.prompt(),
             .size = call.size(),
-        }, &j.cancel, deadline) catch |err| return switch (err) {
+        }, &j.cancel.canceled, deadline) catch |err| return switch (err) {
             error.Cancelled => .cancelled,
             error.TimedOut => .timeout,
             else => .request_failed,
@@ -249,7 +189,7 @@ pub const Job = struct {
         j.published_image_round = slot;
         j.generated = result;
         j.mutex.unlock(j.io);
-        while (!j.cancel.load(.acquire) and deadline.durationFromNow(j.io).raw.nanoseconds > 0) {
+        while (!j.cancel.isCanceled() and deadline.durationFromNow(j.io).raw.nanoseconds > 0) {
             if (j.image_ack.load(.acquire) != 0)
                 return if (j.image_ack.load(.acquire) == 1) .saved else .save_failed;
             _ = j.notify();
@@ -258,7 +198,7 @@ pub const Job = struct {
         return switch (j.image_ack.load(.acquire)) {
             1 => .saved,
             2 => .save_failed,
-            else => if (j.cancel.swap(true, .acq_rel)) .cancelled else .timeout,
+            else => if (j.cancel.canceled.swap(true, .acq_rel)) .cancelled else .timeout,
         };
     }
 
@@ -268,36 +208,6 @@ pub const Job = struct {
         const result = j.generated;
         j.generated = null;
         return result;
-    }
-
-    fn round(j: *Job, options: wire.Options) Result {
-        j.deadline = .fromNow(j.io, .{ .clock = .awake, .raw = wire.request_timeout });
-        // Wire scratch stays on this thread; the owner's allocator need not be thread-safe.
-        const response = wire.execute(std.heap.smp_allocator, j.io, &j.cancel, options, .{
-            .context = j,
-            .append = append,
-        }) catch |err| return switch (err) {
-            error.Cancelled => .cancelled,
-            error.TimedOut => .timeout,
-            error.InvalidRequest,
-            error.InvalidEndpoint,
-            error.InvalidInput,
-            error.InvalidEffort,
-            error.InputTooLarge,
-            error.InputBudgetExceeded,
-            => .{ .failure = .invalid_catalog_input },
-            error.ConsumerRejected => if (j.sink_timeout)
-                .timeout
-            else
-                .{ .failure = .response_invalid },
-            error.ResponseTooLarge => .{ .failure = .response_limit },
-            error.InvalidResponse, error.ProviderFailed, error.IncompleteResponse => .{ .failure = .response_invalid },
-            error.OutOfMemory, error.TransportFailed, error.TlsFailed, error.RedirectRejected => .{ .failure = .transport_failed },
-        };
-        return if (response.status >= 200 and response.status < 300)
-            .{ .success = .{ .response = response } }
-        else
-            .{ .status = response.status };
     }
 
     /// One notification per drain; false means no callback was queued.
@@ -316,7 +226,7 @@ pub const Job = struct {
             const len = chunkLen(remaining);
             var fits = false;
             while (true) {
-                if (j.cancel.load(.acquire)) return false;
+                if (j.cancel.isCanceled()) return false;
                 // Transport cannot check its time limit while inside the synchronous sink.
                 if (j.deadline.durationFromNow(j.io).raw.nanoseconds <= 0) {
                     j.sink_timeout = true;
@@ -377,7 +287,7 @@ pub const Job = struct {
     /// Owner-only: cancel, join and discard unread deltas. Returns the actual terminal
     /// outcome for logging, even if it was already a failure before cancellation.
     pub fn abort(j: *Job) Completion {
-        j.cancel.store(true, .release);
+        j.cancel.cancel();
         return j.finish();
     }
 
@@ -467,7 +377,7 @@ test "cancelling an oversized delta unblocks its producer without dropping queue
         }
         j.io.sleep(.fromMilliseconds(1), .awake) catch break;
     }
-    j.cancel.store(true, .release);
+    j.cancel.cancel();
     producer.join();
     try std.testing.expect(full and !accepted and !j.sink_timeout);
 

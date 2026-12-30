@@ -1,5 +1,7 @@
 //! One outstanding request. Worker borrows only owned inputs and publishes one result.
 const std = @import("std");
+const provider = @import("zigui_model_provider");
+// Kit preserves the HTTP status for the UI and 401/403/429 rotation, plus Desk's URL and paging rules.
 const discovery = @import("zig_kit_model_discovery");
 const store = @import("store");
 const log = @import("zig_kit_support").diagnostics;
@@ -68,9 +70,8 @@ pub const State = struct {
 
     pub fn start(s: *State, data: *store.Data, a: Allocator, line: store.model_catalog.Endpoint, wake: ?Wake) void {
         if (s.job != null) return;
+        s.discard();
         s.allocator = a;
-        s.freeCandidates();
-        s.notice = null;
         var op = data.log.begin(.model_catalog_check) catch {
             return;
         };
@@ -122,7 +123,6 @@ pub const State = struct {
         if (!job.discarded and job.result == .models) keep: {
             result = .{ .remote = .{ .failed = .transport_failed } };
             const a = s.allocator orelse break :keep;
-            s.freeCandidates();
             const models = job.result.models;
             const owned = a.alloc([]const u8, models.len) catch break :keep;
             for (owned) |*id| id.* = "";
@@ -144,13 +144,13 @@ pub const State = struct {
         child.destroy(job);
     }
 
-    pub fn freeCandidates(s: *State) void {
+    fn freeCandidates(s: *State) void {
         const a = s.allocator orelse return;
-        for (s.candidates) |id| a.free(id);
-        if (s.candidates.len != 0) a.free(s.candidates);
+        provider.freeModels(a, s.candidates);
         a.free(s.route);
         s.candidates = &.{};
         s.route = "";
+        s.allocator = null;
     }
 };
 

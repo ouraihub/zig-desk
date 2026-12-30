@@ -18,6 +18,61 @@ extern "kernel32" fn GetFileType(windows.HANDLE) callconv(.winapi) u32;
 extern "kernel32" fn GetDriveTypeW([*:0]const u16) callconv(.winapi) u32;
 extern "kernel32" fn QueryDosDeviceW([*:0]const u16, [*]u16, u32) callconv(.winapi) u32;
 
+extern "user32" fn RegisterClipboardFormatW([*:0]const u16) callconv(.winapi) u32;
+extern "user32" fn GetClipboardSequenceNumber() callconv(.winapi) u32;
+extern "user32" fn IsClipboardFormatAvailable(u32) callconv(.winapi) i32;
+extern "user32" fn OpenClipboard(?*anyopaque) callconv(.winapi) i32;
+extern "user32" fn CloseClipboard() callconv(.winapi) i32;
+extern "user32" fn GetClipboardData(u32) callconv(.winapi) ?*anyopaque;
+extern "kernel32" fn GlobalSize(*anyopaque) callconv(.winapi) usize;
+extern "kernel32" fn GlobalLock(*anyopaque) callconv(.winapi) ?[*]const u8;
+extern "kernel32" fn GlobalUnlock(*anyopaque) callconv(.winapi) i32;
+
+fn pngFormat() u32 {
+    return RegisterClipboardFormatW(std.unicode.utf8ToUtf16LeStringLiteral("PNG"));
+}
+
+pub fn pngSequence() ?u32 {
+    const sequence = GetClipboardSequenceNumber();
+    if (sequence == 0 or IsClipboardFormatAvailable(pngFormat()) == 0) return null;
+    return sequence;
+}
+
+/// Do not attach a later copy if the clipboard changed after the paste gesture.
+pub fn readPng(a: std.mem.Allocator, sequence: u32, limit: usize) error{ ReadFailed, ImageTooLarge, OutOfMemory }![]u8 {
+    if (OpenClipboard(null) == 0) return error.ReadFailed;
+    defer _ = CloseClipboard();
+    if (GetClipboardSequenceNumber() != sequence) return error.ReadFailed;
+    const mem = GetClipboardData(pngFormat()) orelse return error.ReadFailed;
+    const size = GlobalSize(mem);
+    if (size == 0) return error.ReadFailed;
+    if (size > limit + 15) return error.ImageTooLarge;
+    const bytes = GlobalLock(mem) orelse return error.ReadFailed;
+    defer _ = GlobalUnlock(mem);
+    return a.dupe(u8, try pngPayload(bytes[0..size], limit));
+}
+
+// GlobalSize includes padding; never attach bytes following the last PNG chunk.
+fn pngPayload(bytes: []const u8, limit: usize) error{ ReadFailed, ImageTooLarge }![]const u8 {
+    var pos: usize = 8;
+    while (pos + 12 <= bytes.len) {
+        const length = std.mem.readInt(u32, bytes[pos..][0..4], .big);
+        if (length > bytes.len - pos - 12) return error.ReadFailed;
+        const end = pos + 12 + length;
+        if (end > limit) return error.ImageTooLarge;
+        if (std.mem.eql(u8, bytes[pos + 4 ..][0..4], "IEND")) return bytes[0..end];
+        pos = end;
+    }
+    return error.ReadFailed;
+}
+
+test "paste excludes allocation padding and rejects truncated or oversized clipboard chunks" {
+    const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\x00IEND\xaeB`\x82";
+    try std.testing.expectEqualSlices(u8, png, try pngPayload(png ++ "padding", png.len));
+    try std.testing.expectError(error.ImageTooLarge, pngPayload(png, png.len - 1));
+    try std.testing.expectError(error.ReadFailed, pngPayload(png[0 .. png.len - 1], png.len));
+}
+
 pub fn choose(
     comptime dialog: type,
     a: std.mem.Allocator,

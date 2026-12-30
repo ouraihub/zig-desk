@@ -25,6 +25,7 @@ pub const Result = union(enum) {
 };
 
 const Request = union(enum) {
+    paste_png: u32,
     pick: struct { kind: media.Kind, budget: usize },
     preview: struct { mime: []const u8, bytes: []const u8, side: u32 },
 };
@@ -40,6 +41,10 @@ pub const Task = struct {
     completed: std.atomic.Value(bool) = .init(false),
     thread: std.Thread = undefined,
     result: Result = undefined,
+
+    pub fn startPaste(a: Allocator, io: std.Io, sequence: u32, wake: ?Wake) !*Task {
+        return start(a, io, .{ .paste_png = sequence }, wake);
+    }
 
     pub fn startPick(a: Allocator, io: std.Io, kind: media.Kind, budget: usize, wake: ?Wake) !*Task {
         return start(a, io, .{ .pick = .{ .kind = kind, .budget = budget } }, wake);
@@ -93,6 +98,7 @@ pub const Task = struct {
     fn execute(task: *Task) Result {
         if (task.cancel.load(.acquire)) return .{ .failed = error.Cancelled };
         return switch (task.request) {
+            .paste_png => |seq| .{ .pick = media.pastePng(task.allocator, seq) catch |err| return .{ .failed = err } },
             .pick => |r| .{ .pick = media.pick(task.io, task.allocator, r.kind, r.budget) catch |err| return .{ .failed = err } },
             .preview => |r| .{ .preview = media.decodeSizedPreview(task.allocator, r.mime, r.bytes, r.side) catch |err| return .{ .failed = err } },
         };

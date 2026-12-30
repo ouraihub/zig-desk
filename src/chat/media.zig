@@ -84,6 +84,13 @@ pub fn pick(io: std.Io, a: Allocator, kind: Kind, document_budget: usize) Error!
     return try readSelected(io, a, paths[0], kind, document_budget);
 }
 
+pub fn pastePng(a: Allocator, sequence: u32) Error!Attachment {
+    const bytes = try win.readPng(a, sequence, max_image_bytes);
+    errdefer a.free(bytes);
+    const dimensions = try validate(a, "image/png", bytes);
+    return .{ .name = try a.dupe(u8, "clipboard.png"), .mime = "image/png", .bytes = bytes, .dimensions = dimensions };
+}
+
 /// Worker-side reader for a path returned by the system picker (or an isolated
 /// fixture in tests). Never call on paths supplied by providers or Markdown.
 /// A document budget is the remaining total for the draft; enforce the count
@@ -282,6 +289,76 @@ test "synthetic WebP validates and decodes when the OS codec is installed" {
     try std.testing.expectEqual(@as(u32, 1), pixels.width);
     try std.testing.expectEqual(@as(u32, 1), pixels.height);
     try std.testing.expect(pixels.bgra[2] >= 240 and pixels.bgra[3] == 255);
+}
+
+test "pasting PNG reads a private window station and refuses stale clipboard gestures" {
+    if (builtin.os.tag != .windows) return error.SkipZigTest;
+    const api = struct {
+        extern "user32" fn CreateWindowStationW(?[*:0]const u16, u32, u32, ?*anyopaque) callconv(.winapi) ?*anyopaque;
+        extern "user32" fn CreateDesktopW([*:0]const u16, ?*anyopaque, ?*anyopaque, u32, u32, ?*anyopaque) callconv(.winapi) ?*anyopaque;
+        extern "user32" fn CloseDesktop(*anyopaque) callconv(.winapi) i32;
+        extern "user32" fn SetThreadDesktop(*anyopaque) callconv(.winapi) i32;
+        extern "user32" fn CountClipboardFormats() callconv(.winapi) i32;
+        extern "user32" fn CloseWindowStation(*anyopaque) callconv(.winapi) i32;
+        extern "user32" fn GetProcessWindowStation() callconv(.winapi) ?*anyopaque;
+        extern "user32" fn SetProcessWindowStation(*anyopaque) callconv(.winapi) i32;
+        extern "user32" fn OpenClipboard(?*anyopaque) callconv(.winapi) i32;
+        extern "user32" fn CloseClipboard() callconv(.winapi) i32;
+        extern "user32" fn EmptyClipboard() callconv(.winapi) i32;
+        extern "user32" fn SetClipboardData(u32, *anyopaque) callconv(.winapi) ?*anyopaque;
+        extern "user32" fn RegisterClipboardFormatW([*:0]const u16) callconv(.winapi) u32;
+        extern "kernel32" fn GlobalAlloc(u32, usize) callconv(.winapi) ?*anyopaque;
+        extern "kernel32" fn GlobalFree(*anyopaque) callconv(.winapi) ?*anyopaque;
+        extern "kernel32" fn GlobalLock(*anyopaque) callconv(.winapi) ?[*]u8;
+        extern "kernel32" fn GlobalUnlock(*anyopaque) callconv(.winapi) i32;
+    };
+    const t = std.testing;
+    const original = api.GetProcessWindowStation() orelse return error.NoStation;
+    var name: [64]u8 = undefined;
+    var name_w: [64]u16 = undefined;
+    const id = try std.fmt.bufPrint(&name, "DeskClipboardTest-{d}", .{std.os.windows.GetCurrentProcessId()});
+    const n = try std.unicode.utf8ToUtf16Le(&name_w, id);
+    name_w[n] = 0;
+    const station = api.CreateWindowStationW(name_w[0..n :0], 1, 0x0000037f, null) orelse return error.SkipZigTest;
+    defer _ = api.CloseWindowStation(station);
+    try t.expect(station != original and api.SetProcessWindowStation(station) != 0);
+    defer if (api.SetProcessWindowStation(original) == 0) unreachable;
+    try t.expect(api.GetProcessWindowStation() == station);
+    const desktop = api.CreateDesktopW(name_w[0..n :0], null, null, 0, 0x1ff, null) orelse return error.NoDesktop;
+    defer _ = api.CloseDesktop(desktop);
+    const Worker = struct {
+        fn run(d: *anyopaque, outcome: *anyerror!void) void {
+            outcome.* = exercise(d);
+        }
+        fn exercise(d: *anyopaque) !void {
+            try t.expect(api.SetThreadDesktop(d) != 0);
+            const bytes = try fixture(t.allocator, "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP4z8AAAAMBAQD3A0FDAAAAAElFTkSuQmCC");
+            defer t.allocator.free(bytes);
+            {
+                const format = api.RegisterClipboardFormatW(std.unicode.utf8ToUtf16LeStringLiteral("PNG"));
+                try t.expect(format != 0 and api.OpenClipboard(null) != 0);
+                defer _ = api.CloseClipboard();
+                try t.expect(api.CountClipboardFormats() == 0);
+                try t.expect(api.EmptyClipboard() != 0);
+                const mem = api.GlobalAlloc(0x42, bytes.len) orelse return error.OutOfMemory;
+                errdefer _ = api.GlobalFree(mem);
+                const ptr = api.GlobalLock(mem) orelse return error.ReadFailed;
+                @memcpy(ptr[0..bytes.len], bytes);
+                _ = api.GlobalUnlock(mem);
+                try t.expect(api.SetClipboardData(format, mem) != null);
+            }
+            const seq = win.pngSequence() orelse return error.ReadFailed;
+            try t.expectError(error.ReadFailed, pastePng(t.allocator, seq -% 1));
+            var file = try pastePng(t.allocator, seq);
+            defer file.deinit(t.allocator);
+            try t.expectEqualSlices(u8, bytes, file.bytes);
+            try t.expectEqual(1, file.dimensions.?.width);
+        }
+    };
+    var outcome: anyerror!void = undefined;
+    const thread = try std.Thread.spawn(.{}, Worker.run, .{ desktop, &outcome });
+    thread.join();
+    try outcome;
 }
 
 fn fixture(a: Allocator, encoded: []const u8) ![]u8 {
