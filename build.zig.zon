@@ -9,8 +9,8 @@
             .hash = "zig_kit-0.0.1-oIoEIPFvGwCcFhNTbs55cOYQgKUT9Q_KmkgeILMMZOYy",
         },
         .zigui = .{
-            .url = "git+https://github.com/ouraihub/zigui.git#23e642ba1e8f8c0268972a0ced587d876aed5919",
-            .hash = "zigui-0.0.2-1rDEsAQKFQcTnCi-3AO0pT0zvDD7HTwVnD9K8cFdbxt2",
+            .url = "git+https://github.com/ouraihub/zigui.git#75fb8bc3484fe98bcb2ecb7795ad6c8f1340ceee",
+            .hash = "zigui-0.0.2-1rDEsC9LFgezImj2eXIz9p21IxD84O3vm-2VFbCKb8lS",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "tests", "scripts" },

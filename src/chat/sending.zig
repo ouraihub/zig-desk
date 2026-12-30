@@ -46,7 +46,12 @@ pub fn send(s: *State, data: *store.Data, a: Allocator, wake: ?worker.Wake, retr
     try messages.append(aa, try adjuncts.message(aa, input, files, model.display.supports_vision));
     const target = try model.resolve(saved, s.catalog_generation orelse 0);
     var options = try model.options(target, messages.items, choice.effort);
-    options.web_search = web;
+    options.web_search = web and options.protocol != .openai_chat;
+    var lookup: ?worker.Lookup = if (web and !options.web_search)
+        try worker.Lookup.init(data, a)
+    else
+        null;
+    defer if (lookup) |*owned| owned.deinit();
     const image_key = if (original) |entry| try extras.imageModel(aa, entry.id) else s.snapshot.image_model;
     var painting: ?worker.Painting = if (image_key) |key| blk: {
         if (target.profile.features.tools == false) return error.ImageUnavailable;
@@ -87,7 +92,12 @@ pub fn send(s: *State, data: *store.Data, a: Allocator, wake: ?worker.Wake, retr
     s.run = .{ .conversation = conversation, .attempt = attempt, .operation = op };
     // Copy request inputs into worker storage before clearing the composer
     // or replacing the history arena they borrow.
-    s.job = worker.Job.start(a, data.io, options, secret, painting, wake) catch {
+    s.job = worker.Job.start(a, data.io, options, secret, painting, lookup, .{
+        .session = @intCast(conversation),
+        .run = @intCast(attempt),
+        .user = 0,
+        .project = 0,
+    }, wake) catch {
         s.run.?.terminal = .{ .result = .{ .failure = .worker_start_failed } };
         if (retry == null) s.view.draft.clear();
         s.finish(data, a);
@@ -95,6 +105,7 @@ pub fn send(s: *State, data: *store.Data, a: Allocator, wake: ?worker.Wake, retr
     };
     secret = null;
     painting = null;
+    lookup = null;
     if (retry == null) s.view.draft.clear();
     s.reload(data, a) catch {
         s.loaded = false;

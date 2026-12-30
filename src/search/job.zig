@@ -89,49 +89,13 @@ pub const Job = struct {
     }
 
     fn run(j: *Job) void {
-        j.result = j.execute();
+        j.result = execute(j.arena.child_allocator, j.io, &j.inventory, j.input, &j.cancel, j.check);
         j.ready.store(true, .release);
         const wake = j.wake orelse return;
         while (!j.stop.load(.acquire)) {
             if (App.onMain(wake.context, wake.callback)) return;
             j.io.sleep(.fromMilliseconds(20), .awake) catch return;
         }
-    }
-
-    fn execute(j: *Job) Result {
-        const a = j.arena.child_allocator;
-        for (0..@max(1, j.inventory.keys.len)) |i| {
-            if (j.cancel.load(.acquire)) return .cancelled;
-            const secret = if (j.inventory.keys.len != 0)
-                support.secrets.open(a, j.inventory.keys[i]) catch
-                    return .{ .failure = .secret_unavailable }
-            else
-                null;
-            defer if (secret) |s| s.deinit();
-            var options = j.input;
-            options.key = if (secret) |s| s.borrow() else null;
-            var outcome = search.execute(a, j.io, &j.cancel, options) catch |err|
-                return switch (err) {
-                    error.Cancelled => .cancelled,
-                    error.TimedOut => .timeout,
-                    error.KeyRequired => .{ .failure = .no_enabled_key },
-                    error.InvalidInput, error.InvalidEndpoint, error.InvalidTarget, error.InvalidPreferences, error.InvalidBlacklist, error.TargetBlocked, error.UnexpectedCredential => .{ .failure = .invalid_catalog_input },
-                    error.ResponseTooLarge => .{ .failure = .response_limit },
-                    error.ProviderError, error.InvalidResponse, error.UnsupportedContent => .{ .failure = .response_invalid },
-                    else => .{ .failure = .transport_failed },
-                };
-            if (outcome == .http_status) {
-                const status = outcome.http_status;
-                if (i + 1 < j.inventory.keys.len and rotates(status)) continue;
-                return .{ .status = status };
-            }
-            if (j.check and outcome == .search and outcome.search.hits.len == 0) {
-                outcome.deinit();
-                return .{ .failure = .response_invalid };
-            }
-            return .{ .success = outcome };
-        }
-        unreachable; // At least one attempt; the last attempt never rotates.
     }
 
     /// Joins before freeing worker inputs. The owner receives the result and logs its terminal.
@@ -147,6 +111,47 @@ pub const Job = struct {
         return .{ .result = result, .op = op };
     }
 };
+
+/// Both callers borrow owner-thread snapshots and share a single absolute deadline per lookup.
+pub fn execute(
+    a: Allocator,
+    io: std.Io,
+    inventory: *const storage.CiphertextSnapshot,
+    input: search.Options,
+    cancel: *const std.atomic.Value(bool),
+    check: bool,
+) Result {
+    for (0..@max(1, inventory.keys.len)) |i| {
+        if (cancel.load(.acquire)) return .cancelled;
+        const secret = if (inventory.keys.len != 0)
+            support.secrets.open(a, inventory.keys[i]) catch return .{ .failure = .secret_unavailable }
+        else
+            null;
+        defer if (secret) |s| s.deinit();
+        var options = input;
+        options.key = if (secret) |s| s.borrow() else null;
+        var outcome = search.execute(a, io, cancel, options) catch |err| return switch (err) {
+            error.Cancelled => .cancelled,
+            error.TimedOut => .timeout,
+            error.KeyRequired => .{ .failure = .no_enabled_key },
+            error.InvalidInput, error.InvalidEndpoint, error.InvalidTarget, error.InvalidPreferences, error.InvalidBlacklist, error.TargetBlocked, error.UnexpectedCredential => .{ .failure = .invalid_catalog_input },
+            error.ResponseTooLarge => .{ .failure = .response_limit },
+            error.ProviderError, error.InvalidResponse, error.UnsupportedContent => .{ .failure = .response_invalid },
+            else => .{ .failure = .transport_failed },
+        };
+        if (outcome == .http_status) {
+            const status = outcome.http_status;
+            if (i + 1 < inventory.keys.len and rotates(status)) continue;
+            return .{ .status = status };
+        }
+        if (check and outcome == .search and outcome.search.hits.len == 0) {
+            outcome.deinit();
+            return .{ .failure = .response_invalid };
+        }
+        return .{ .success = outcome };
+    }
+    unreachable;
+}
 
 fn rotates(status: u16) bool {
     return status == 401 or status == 403 or status == 429;

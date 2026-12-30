@@ -18,7 +18,7 @@ pub fn finish(s: *State, data: *store.Data, a: std.mem.Allocator) void {
     var sources: [32]storage.extras.Source = undefined;
     var count: usize = 0;
     if (done.result == .success) {
-        const list = &done.result.success.response.sources;
+        const list = &done.result.success.sources;
         count = list.len;
         for (list.entries[0..count], sources[0..count]) |item, *source|
             source.* = .{ .url = list.bytes[item.url..item.end], .title = list.bytes[item.title..item.title_end] };

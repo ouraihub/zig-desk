@@ -142,7 +142,7 @@ pub fn list(a: Allocator, snapshot: catalog.Snapshot, purpose: catalog.Purpose) 
                 .provider_initial = try providerInitial(a, provider.name),
                 .has_key = snapshot.enabledKey(route.id) != null,
                 .context_window = settings.contextWindow(row.model_id),
-                .supports_web = route.protocol != .openai_chat,
+                .supports_web = route.protocol != .openai_chat or settings.supports_tools != false,
                 .supports_vision = settings.vision(row.model_id),
                 .supports_tools = settings.tools(row.model_id),
                 .efforts = efforts.items,

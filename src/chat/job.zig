@@ -3,6 +3,8 @@ const std = @import("std");
 const wire = @import("zig_kit_ai");
 const support = @import("zig_kit_support");
 const round = @import("round.zig");
+const agent = @import("zigui_agent");
+pub const Lookup = @import("lookup.zig").Lookup;
 const App = @import("zig_kit_design").native.App;
 const Allocator = std.mem.Allocator;
 
@@ -26,6 +28,8 @@ pub const Job = struct {
     options: wire.Options,
     secret: ?*support.secrets.Secret,
     painting: ?Painting = null,
+    lookup: ?Lookup = null,
+    scope: agent.Scope = undefined,
     generated: ?images.Result = null, // Protected by mutex.
     published_image_round: ?usize = null, // Worker writes; owner reads only after join.
     image_ack: std.atomic.Value(u8) = .init(0),
@@ -56,14 +60,14 @@ pub const Job = struct {
         };
     }
 
-    fn setDrawingPhase(j: *Job, phase: DrawingPhase) void {
+    pub fn setDrawingPhase(j: *Job, phase: DrawingPhase) void {
         j.drawing_phase.store(phase, .release);
         // Progress is advisory; data delivery and the terminal update still retry their wakes.
         _ = j.notify();
     }
 
-    /// Validate on the owner before saving; start only after commit. Copies all request
-    /// slices and takes `secret` only on success. `options.key` must be null.
+    /// Start after committing the attempt. Copies messages and takes both secrets and
+    /// the optional search snapshot only on success. `options.key` must be null.
     /// Wake context belongs to the host and must outlive any queued callback (not the job).
     pub fn start(
         a: Allocator,
@@ -71,6 +75,8 @@ pub const Job = struct {
         options: wire.Options,
         secret: ?*support.secrets.Secret,
         painting: ?Painting,
+        lookup: ?Lookup,
+        scope: agent.Scope,
         wake: ?Wake,
     ) !*Job {
         if (options.generation != (painting != null)) return error.InvalidInput;
@@ -85,13 +91,22 @@ pub const Job = struct {
             .model = try aa.dupe(u8, p.model),
             .secret = p.secret,
         } else null;
-        j.* = .{ .arena = arena, .io = io, .options = owned, .secret = secret, .painting = owned_painting, .wake = wake };
+        j.* = .{
+            .arena = arena,
+            .io = io,
+            .options = owned,
+            .secret = secret,
+            .painting = owned_painting,
+            .lookup = lookup,
+            .scope = scope,
+            .wake = wake,
+        };
         j.thread = try std.Thread.spawn(.{}, run, .{j});
         return j;
     }
 
     fn run(j: *Job) void {
-        j.result = j.execute();
+        j.result = @import("execution.zig").execute(j);
         j.done.store(true, .release);
         // Once ready, the worker can only be in this retry loop. take/abort stop it
         // before joining, even if the platform cannot accept another callback.
@@ -100,54 +115,7 @@ pub const Job = struct {
         }
     }
 
-    fn execute(j: *Job) round.Result {
-        var calls: [wire.Activity.image_limit]wire.ImageExchange = undefined;
-        var sources: round.Sources = .{};
-        for (0..wire.Activity.image_limit + 1) |i| {
-            const slot = j.recordRound(.{});
-            j.deadline = .fromNow(j.io, .{ .clock = .awake, .raw = wire.request_timeout });
-            var result = round.send(j.io, &j.cancel, j.options, j.secret, calls[0..i], &sources, .{
-                .ptr = j,
-                .on_text = append,
-            }, &j.sink_timeout);
-            if (result != .success) return result;
-            const reply = &result.success.response;
-            j.mutex.lockUncancelable(j.io);
-            j.details.rounds[slot].usage = reply.usage;
-            j.mutex.unlock(j.io);
-            const call = reply.image_call orelse {
-                reply.sources = sources;
-                if (j.painting != null) {
-                    result.success.image = if (i == 0) .not_called else .failed;
-                    for (calls[0..i]) |*previous| if (previous.succeeded) {
-                        result.success.image = .normal;
-                        break;
-                    };
-                }
-                return result;
-            };
-            if (i >= calls.len) return .{ .failure = .response_invalid };
-            for (calls[0..i]) |*prior| if (std.mem.eql(u8, prior.call.id(), call.id()))
-                return .{ .failure = .response_invalid };
-            const p = j.painting orelse return .{ .failure = .response_invalid };
-            j.mutex.lockUncancelable(j.io);
-            j.details.calls[i] = call;
-            j.mutex.unlock(j.io);
-            const tool_slot = j.recordRound(.{ .call = i });
-            j.setDrawingPhase(.generating);
-            const outcome = j.paint(p, &call, tool_slot);
-            j.mutex.lockUncancelable(j.io);
-            j.details.rounds[tool_slot].outcome = outcome;
-            j.mutex.unlock(j.io);
-            calls[i] = .{ .call = call, .succeeded = outcome == .saved };
-            if (j.cancel.isCanceled()) return .cancelled;
-            if (j.image_ack.load(.acquire) == 2) return .{ .failure = .storage_write_failed };
-            j.setDrawingPhase(.continuing);
-        }
-        return .{ .failure = .response_invalid };
-    }
-
-    fn recordRound(j: *Job, item: journal.Item) usize {
+    pub fn recordRound(j: *Job, item: journal.Item) usize {
         j.mutex.lockUncancelable(j.io);
         defer j.mutex.unlock(j.io);
         const slot = j.details.len;
@@ -163,7 +131,7 @@ pub const Job = struct {
         return j.details.project(out);
     }
 
-    fn paint(j: *Job, p: Painting, call: *const wire.ImageCall, slot: usize) wire.Activity.ImageOutcome {
+    pub fn paint(j: *Job, p: Painting, call: *const wire.ImageCall, slot: usize) wire.Activity.ImageOutcome {
         const a = std.heap.smp_allocator;
         const deadline: std.Io.Clock.Timestamp = .fromNow(j.io, .{ .clock = .awake, .raw = .fromSeconds(180) });
         var result = images.run(a, j.io, .{
@@ -219,7 +187,7 @@ pub const Job = struct {
         return false;
     }
 
-    fn append(context: *anyopaque, delta: []const u8) bool {
+    pub fn append(context: *anyopaque, delta: []const u8) bool {
         const j: *Job = @ptrCast(@alignCast(context));
         var remaining = delta;
         while (remaining.len != 0) {
@@ -302,6 +270,7 @@ pub const Job = struct {
         };
         const result: Completion = .{ .result = j.result, .details = j.details };
         if (j.secret) |secret| secret.deinit();
+        if (j.lookup) |*lookup| lookup.deinit();
         if (j.painting) |p| if (p.secret) |secret| secret.deinit();
         if (j.generated) |*result_images| result_images.deinit(std.heap.smp_allocator);
         const a = j.arena.child_allocator;

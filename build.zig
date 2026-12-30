@@ -74,6 +74,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "zig_kit_model_discovery", .module = kit.module("zig_kit_model_discovery") },
             .{ .name = "zigui_model_provider", .module = ui.module("zigui_model_provider") },
             .{ .name = "zigui_ai", .module = ui.module("zigui_ai") },
+            .{ .name = "zigui_agent", .module = ui.module("zigui_agent") },
             .{ .name = "zig_kit_note", .module = kit.module("zig_kit_note") },
             .{ .name = "zig_kit_note_editor", .module = note_editor },
             .{ .name = "zig_kit_ai", .module = kit.module("zig_kit_ai") },

@@ -1,4 +1,4 @@
-//! One chat request. The worker owns the snapshot; each send borrows its key and tool history.
+//! Desk request snapshot and value conversions. The Agent owns model turns and call pairing.
 const std = @import("std");
 const wire = @import("zig_kit_ai");
 const ai = @import("zigui_ai");
@@ -7,7 +7,7 @@ const log = support.diagnostics;
 
 pub const Result = union(enum) {
     success: struct {
-        response: struct { usage: wire.Usage, image_call: ?wire.ImageCall, sources: Sources = .{} },
+        sources: Sources = .{},
         image: enum { normal, not_called, failed } = .normal,
     },
     failure: log.Code,
@@ -33,7 +33,10 @@ pub const Result = union(enum) {
                 .failed => "已调用生图工具，但没有得到可保存的图片。请检查生图模型的线路、密钥及额度。",
             },
             .status => |code| statusNotice(code),
-            .failure => "模型请求失败或回复不完整。",
+            .failure => |code| if (code == .storage_write_failed)
+                "图片未能保存，已停止续聊。"
+            else
+                "模型请求失败或回复不完整。",
             .cancelled => "已停止生成。",
             .timeout => "模型请求超时。",
         };
@@ -79,7 +82,9 @@ pub const Sources = struct {
     len: usize = 0,
     used: u16 = 0,
 
-    fn add(s: *Sources, citation: ai.Citation) void {
+    pub fn add(s: *Sources, citation: ai.Citation) void {
+        if (citation.url.len == 0 or citation.url.len > 4096 or
+            std.mem.indexOfScalar(u8, citation.url, 0) != null) return;
         const entry = for (s.entries[0..s.len]) |*e| {
             if (std.mem.eql(u8, s.bytes[e.url..e.end], citation.url)) break e;
         } else blk: {
@@ -91,7 +96,8 @@ pub const Sources = struct {
             s.len += 1;
             break :blk &s.entries[s.len - 1];
         };
-        if (entry.title_end != entry.title or citation.title.len > s.bytes.len - s.used) return;
+        if (entry.title_end != entry.title or citation.title.len > s.bytes.len - s.used or
+            citation.title.len > 512 or std.mem.indexOfScalar(u8, citation.title, 0) != null) return;
         entry.title = s.used;
         s.used += @intCast(citation.title.len);
         entry.title_end = s.used;
@@ -99,7 +105,7 @@ pub const Sources = struct {
     }
 };
 
-const image_tool = ai.Tool{
+pub const image_tool = ai.Tool{
     .name = "generate_image",
     .description = "仅按用户要求生成图片，描述完整画面、构图与氛围。每次回复最多调用两次，失败时如实报告，不重试同一请求。",
     .parameters =
@@ -107,11 +113,8 @@ const image_tool = ai.Tool{
     ,
 };
 
-fn imageCall(a: std.mem.Allocator, calls: []const ai.Call) !?wire.ImageCall {
-    if (calls.len == 0) return null;
-    const call = calls[0];
-    if (calls.len != 1 or !std.mem.eql(u8, call.name, image_tool.name) or call.arguments.len > 32768)
-        return error.InvalidResponse;
+pub fn imageCall(a: std.mem.Allocator, call: ai.Call) !wire.ImageCall {
+    if (call.arguments.len > 32768) return error.InvalidResponse;
     const Args = struct { prompt: []const u8, size: []const u8 = "1024x1024" };
     const args = try std.json.parseFromSliceLeaky(Args, a, call.arguments, .{});
     const prompt = std.mem.trim(u8, args.prompt, " \r\n\t");
@@ -122,9 +125,9 @@ fn imageCall(a: std.mem.Allocator, calls: []const ai.Call) !?wire.ImageCall {
     return error.InvalidResponse;
 }
 
-fn sdkMessages(a: std.mem.Allocator, input: []const wire.Message, history: []const wire.ImageExchange) ![]const ai.Message {
-    const out = try a.alloc(ai.Message, input.len + history.len * 2);
-    for (input, out[0..input.len]) |msg, *dst| {
+pub fn sdkMessages(a: std.mem.Allocator, input: []const wire.Message) ![]const ai.Message {
+    const out = try a.alloc(ai.Message, input.len);
+    for (input, out) |msg, *dst| {
         if (msg.role == .assistant) {
             dst.* = .{ .assistant = .{ .text = msg.text } };
             continue;
@@ -139,79 +142,20 @@ fn sdkMessages(a: std.mem.Allocator, input: []const wire.Message, history: []con
         }
         dst.* = .{ .user = .{ .text = msg.text, .images = images } };
     }
-    for (history, 0..) |*item, i| {
-        const calls = try a.alloc(ai.Call, 1);
-        calls[0] = .{
-            .id = item.call.id(),
-            .name = image_tool.name,
-            .arguments = try std.json.Stringify.valueAlloc(a, .{ .prompt = item.call.prompt(), .size = item.call.size() }, .{}),
-        };
-        out[input.len + i * 2] = .{ .assistant = .{ .calls = calls } };
-        out[input.len + i * 2 + 1] = .{ .tool = .{
-            .call_id = calls[0].id,
-            .text = if (item.succeeded) "Image generated and saved." else "Image generation failed; do not retry this call.",
-            .is_error = !item.succeeded,
-        } };
-    }
     return out;
 }
 
-pub fn send(
-    io: std.Io,
-    cancel: *const ai.CancelToken,
-    options: wire.Options,
-    secret: ?*support.secrets.Secret,
-    history: []const wire.ImageExchange,
-    sources: *Sources,
-    sink: ai.EventSink,
-    sink_timeout: *const bool,
-) Result {
-    var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var status: ?u16 = null;
-    const request: ai.Request = .{
-        .target = .{
-            .protocol = std.meta.stringToEnum(ai.Protocol, @tagName(options.protocol)).?,
-            .base_url = options.base_url,
-            .model = options.model,
-            .key = if (secret) |key| key.borrow() else null,
-            .tools = options.generation,
-            .streaming = options.stream,
-            .vision = true, // The composer already rejects images for non-vision models.
-            .web_search = options.web_search,
-            .reasoning = options.effort != null,
-        },
-        .messages = sdkMessages(a, options.messages, history) catch return .{ .failure = .invalid_catalog_input },
-        .tools = if (options.generation and history.len < wire.Activity.image_limit) &.{image_tool} else &.{},
-        .effort = if (options.effort) |value| std.meta.stringToEnum(@typeInfo(@FieldType(ai.Request, "effort")).optional.child, value) orelse
-            return .{ .failure = .invalid_catalog_input } else null,
-        .web_search = options.web_search,
-        .max_output = options.max_output,
-        .timeout_ms = @intCast(wire.request_timeout.toMilliseconds()),
-        .cancel = cancel,
-        .http_status = &status,
+pub fn failed(err: anyerror, status: ?u16, sink_timeout: bool) Result {
+    if (status) |code| if (code >= 400) return .{ .status = code };
+    return switch (err) {
+        error.Canceled => if (sink_timeout) .timeout else .cancelled,
+        error.Timeout => .timeout,
+        error.SaveFailed => .{ .failure = .storage_write_failed },
+        error.InvalidEndpoint, error.InvalidInput, error.UnsupportedCapability, error.InputTooLarge, error.ContextTooLarge => .{ .failure = .invalid_catalog_input },
+        error.ResponseTooLarge => .{ .failure = .response_limit },
+        error.OutOfMemory, error.TransportFailed, error.RedirectRejected => .{ .failure = .transport_failed },
+        else => .{ .failure = .response_invalid },
     };
-    const client: ai.Client = .{ .io = io, .allocator = std.heap.smp_allocator };
-    var response = (if (options.stream) client.stream(request, sink) else client.complete(request)) catch |err| {
-        if (status) |code| if (code >= 400) return .{ .status = code };
-        return switch (err) {
-            error.Canceled => if (sink_timeout.*) .timeout else .cancelled,
-            error.Timeout => .timeout,
-            error.InvalidEndpoint, error.InvalidInput, error.UnsupportedCapability, error.InputTooLarge => .{ .failure = .invalid_catalog_input },
-            error.ResponseTooLarge => .{ .failure = .response_limit },
-            error.OutOfMemory, error.TransportFailed, error.RedirectRejected => .{ .failure = .transport_failed },
-            else => .{ .failure = .response_invalid },
-        };
-    };
-    defer response.deinit();
-    const image = imageCall(a, response.calls) catch return .{ .failure = .response_invalid };
-    if (!options.stream and !sink.on_text(sink.ptr, response.text)) return if (sink_timeout.*) .timeout else .cancelled;
-    for (response.citations) |citation| sources.add(citation);
-    return .{ .success = .{ .response = .{
-        .usage = .{ .input = response.usage.input, .output = response.usage.output },
-        .image_call = image,
-    } } };
 }
 
 test "worker snapshot survives composer edits and rejects borrowed per-round state" {

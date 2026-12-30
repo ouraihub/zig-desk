@@ -2,6 +2,7 @@ const std = @import("std");
 const testing = std.testing;
 const store = @import("store");
 const Launcher = @import("launcher").Launcher;
+const outcomes_peer = @import("chat_outcomes.zig");
 const http = @import("zig_kit_http");
 const io = testing.io;
 const a = testing.allocator;
@@ -22,30 +23,14 @@ test "native search and image continuation use saved models, commit media, and r
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var listener = try address.listen(io, .{});
     defer listener.deinit(io);
-    const url = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}", .{listener.socket.address.getPort()});
-    defer a.free(url);
-    const cat = data.models();
-    const provider = "preset-qiniu";
-    const route = "preset-qiniu-main";
-    try cat.apply(a, .{ .toggle = .{ .ref = .{ .kind = .provider, .id = provider }, .enabled = true } });
-    try cat.apply(a, .{ .endpoint = .{ .id = route, .provider_id = provider, .name = "Fixture", .base_url = url, .protocol = .openai_responses } });
-    try cat.apply(a, .{ .model = .{ .existing = false, .endpoint_id = route, .model_id = "chat", .settings_json = "{\"schema\":2,\"supports_streaming\":false}" } });
-    try cat.apply(a, .{ .model = .{ .existing = false, .endpoint_id = route, .model_id = "painter", .settings_json = "{\"schema\":2,\"model_type\":\"image\"}" } });
     var l: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
     defer l.deinit();
-    l.chat_state.available = true;
-    l.chat_state.refresh(&data, a, 0);
+    try configure(&l, &data, &listener, true);
+    const cat = data.models();
     const s = &l.chat_state;
-    try testing.expectEqual(@as(usize, 1), s.snapshot.image_models.len);
-    s.pending = .{ .choose = .{ .model = s.snapshot.models[0].key } };
-    l.applyPendingModelAction();
-    s.pending = .{ .set_web = true };
-    l.applyPendingModelAction();
-    s.pending = .{ .set_image = s.snapshot.image_models[0].key };
-    l.applyPendingModelAction();
     const st: store.chat_storage.Store = .{ .db = &data.chat_db };
-    _ = try st.extrasStore().addDraft(s.selected.?, "brief.txt", "text/plain", "fixture attachment");
-    var fixture = try io.concurrent(serve, .{&listener});
+    var single: Scenario = .{ .kind = .single };
+    var fixture = try io.concurrent(serve, .{ &listener, &single });
     errdefer fixture.cancel(io) catch |err| {
         if (err != error.Canceled) std.debug.print("Chat features fixture: {s}\n", .{@errorName(err)});
     };
@@ -89,10 +74,10 @@ test "native search and image continuation use saved models, commit media, and r
         try io.sleep(.fromMilliseconds(10), .awake);
     }
     try testing.expectEqual(@as(u32, 1), s.preview.?.value.source().pixels.width);
-    try fixture.await(io);
+    try single.finish(&fixture);
     s.pending = .close_preview;
     l.applyPendingModelAction();
-    var outcomes = try io.concurrent(serveImageOutcomes, .{&listener});
+    var outcomes = try io.concurrent(outcomes_peer.serveImageOutcomes, .{&listener});
     errdefer outcomes.cancel(io) catch |err| {
         if (err != error.Canceled) std.debug.print("Image fixture: {s}\n", .{@errorName(err)});
     };
@@ -188,6 +173,203 @@ test "native search and image continuation use saved models, commit media, and r
     }
 }
 
+fn configure(l: *Launcher, data: *store.Data, listener: *std.Io.net.Server, enable_image: bool) !void {
+    const url = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}", .{listener.socket.address.getPort()});
+    defer a.free(url);
+    const cat = data.models();
+    const provider = "preset-qiniu";
+    const route = "preset-qiniu-main";
+    try cat.apply(a, .{ .toggle = .{ .ref = .{ .kind = .provider, .id = provider }, .enabled = true } });
+    try cat.apply(a, .{ .endpoint = .{ .id = route, .provider_id = provider, .name = "Fixture", .base_url = url, .protocol = .openai_responses } });
+    try cat.apply(a, .{ .model = .{ .existing = false, .endpoint_id = route, .model_id = "chat", .settings_json = "{\"schema\":2,\"supports_streaming\":false}" } });
+    try cat.apply(a, .{ .model = .{ .existing = false, .endpoint_id = route, .model_id = "painter", .settings_json = "{\"schema\":2,\"model_type\":\"image\"}" } });
+    const s = &l.chat_state;
+    s.available = true;
+    s.refresh(data, a, 0);
+    try testing.expectEqual(@as(usize, 1), s.snapshot.image_models.len);
+    s.pending = .{ .choose = .{ .model = s.snapshot.models[0].key } };
+    l.applyPendingModelAction();
+    s.pending = .{ .set_web = true };
+    l.applyPendingModelAction();
+    if (enable_image) {
+        s.pending = .{ .set_image = s.snapshot.image_models[0].key };
+        l.applyPendingModelAction();
+    }
+    const st: store.chat_storage.Store = .{ .db = &data.chat_db };
+    _ = try st.extrasStore().addDraft(s.selected.?, "brief.txt", "text/plain", "fixture attachment");
+}
+
+const Case = enum { single, twice, repeated, unknown_tool, disabled, save_failure, cancel };
+
+const Scenario = struct {
+    kind: Case,
+    requests: usize = 0,
+    in_flight: std.atomic.Value(bool) = .init(false),
+
+    fn count(self: *const Scenario) usize {
+        return switch (self.kind) {
+            .twice => 5,
+            .single, .repeated => 3,
+            .unknown_tool, .disabled => 1,
+            .save_failure, .cancel => 2,
+        };
+    }
+
+    fn finish(self: *const Scenario, fixture: anytype) !void {
+        // The worker has terminated. Interrupt accept even if it sent too few requests.
+        fixture.cancel(io) catch |err| if (err != error.Canceled) return err;
+        try testing.expectEqual(self.count(), self.requests);
+    }
+};
+
+test "two consecutive image calls save both images and replay both results before final text" {
+    try imageCase(.twice);
+}
+
+test "a repeated call ID on a later chat turn cannot start another image request" {
+    try imageCase(.repeated);
+}
+
+test "an unadvertised function cannot invoke the image worker" {
+    try imageCase(.unknown_tool);
+}
+
+test "generate_image is unauthorized without image opt-in" {
+    try imageCase(.disabled);
+}
+
+test "SQLite image insert failure stops before a success continuation" {
+    try imageCase(.save_failure);
+}
+
+test "stop cancels an in-flight image request without continuing chat" {
+    try imageCase(.cancel);
+}
+
+fn imageCase(kind: Case) !void {
+    try http.init();
+    defer http.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path: [std.fs.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(io, &path);
+    const root = try std.fmt.allocPrint(a, "{s}\\features", .{path[0..len]});
+    defer a.free(root);
+    var scenario: Scenario = .{ .kind = kind };
+    {
+        var data = try store.Data.openPath(io, a, root);
+        defer data.deinit();
+        const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        var listener = try address.listen(io, .{});
+        defer listener.deinit(io);
+        var l: Launcher = .{ .model_host = .{ .data = &data, .allocator = a } };
+        defer l.deinit();
+        try configure(&l, &data, &listener, kind != .disabled);
+        if (kind == .save_failure) try data.chat_db.exec(
+            "CREATE TEMP TRIGGER reject_image BEFORE INSERT ON generated_images " ++
+                "BEGIN SELECT RAISE(ABORT, 'fixture image write failure'); END;",
+        );
+        var fixture = try io.concurrent(serve, .{ &listener, &scenario });
+        errdefer fixture.cancel(io) catch |err| {
+            if (err != error.Canceled) std.debug.print("Image fixture: {s}\n", .{@errorName(err)});
+        };
+        const s = &l.chat_state;
+        s.view.draft.set("Draw two dots");
+        s.pending = .send;
+        l.applyPendingModelAction();
+        if (kind == .cancel) {
+            for (0..500) |_| {
+                l.applyPendingModelAction();
+                if (scenario.in_flight.load(.acquire)) break;
+                if (s.job == null) return error.ImageRequestNotStarted;
+                try io.sleep(.fromMilliseconds(10), .awake);
+            } else return error.ImageRequestNotStarted;
+            s.pending = .stop;
+            l.applyPendingModelAction();
+        }
+        try finishChat(&l);
+        try scenario.finish(&fixture);
+    }
+
+    var reopened = try store.Data.openPath(io, a, root);
+    defer reopened.deinit();
+    var restored: Launcher = .{ .model_host = .{ .data = &reopened, .allocator = a } };
+    defer restored.deinit();
+    restored.chat_state.available = true;
+    restored.chat_state.refresh(&reopened, a, 0);
+    const snap = &restored.chat_state.snapshot;
+    try testing.expectEqual(1, snap.entries.len);
+    const entry = snap.entries[0];
+    const status: @TypeOf(entry.status) = switch (kind) {
+        .twice => .completed,
+        .cancel => .cancelled,
+        else => .failed,
+    };
+    try testing.expectEqual(status, entry.status);
+    try testing.expectEqualStrings("Draw two dots", entry.input);
+    try testing.expectEqualStrings(if (kind == .twice) "Done" else "", entry.output);
+    try testing.expectEqual(1, entry.attachments.len);
+    try testing.expectEqualStrings("brief.txt", entry.attachments[0].name);
+    var arena: std.heap.ArenaAllocator = .init(a);
+    defer arena.deinit();
+    const st: store.chat_storage.Store = .{ .db = &reopened.chat_db };
+    const extras = st.extrasStore();
+    const files = try extras.attachments(arena.allocator(), .turn, entry.turn);
+    try testing.expectEqual(1, files.len);
+    try testing.expectEqualStrings("fixture attachment", files[0].bytes);
+    try testing.expectEqual(@as(usize, if (kind == .twice) 1 else 0), entry.sources.len);
+    if (kind == .twice) {
+        try testing.expectEqualStrings("https://example.com/source", entry.sources[0].url);
+        try testing.expectEqualStrings("Source", entry.sources[0].title);
+    }
+    const saved: usize = switch (kind) {
+        .twice => 2,
+        .repeated => 1,
+        else => 0,
+    };
+    try testing.expectEqual(saved, entry.generated.len);
+    for (entry.generated, 0..) |id, i| {
+        if (i != 0) try testing.expect(id != entry.generated[i - 1]);
+        const image = try extras.image(arena.allocator(), entry.id, id);
+        try testing.expectEqualStrings("image/png", image.mime);
+        try testing.expectEqual(png.len, std.base64.standard.Encoder.calcSize(image.bytes.len));
+        var encoded: [png.len]u8 = undefined;
+        try testing.expectEqualStrings(png, std.base64.standard.Encoder.encode(&encoded, image.bytes));
+    }
+    try testing.expectEqual(scenario.count(), entry.rounds.len);
+    for (entry.rounds, 0..) |round, i| {
+        if (i % 2 == 0) {
+            try testing.expect(round.image == null);
+            if (kind == .unknown_tool or kind == .disabled) {
+                try testing.expect(round.usage.input == null and round.usage.output == null);
+                continue;
+            }
+            try testing.expectEqual(@as(?u64, if (i == 0) 2 else if (i == 2) 6 else 4), round.usage.input);
+            try testing.expectEqual(@as(?u64, if (i == 0) 1 else if (i == 2) 2 else 3), round.usage.output);
+        } else {
+            const call = round.image orelse return error.MissingImageRound;
+            try testing.expectEqualStrings(if (i == 1) "call_1" else "call_2", call.id);
+            try testing.expectEqualStrings(if (i == 1) "A red dot" else "A blue dot", call.prompt);
+            try testing.expectEqualStrings("1024x1024", call.size);
+            const outcome = call.outcome orelse return error.MissingImageOutcome;
+            switch (kind) {
+                .cancel => try testing.expectEqual(.cancelled, outcome),
+                .save_failure => try testing.expectEqual(.save_failed, outcome),
+                else => try testing.expectEqual(.saved, outcome),
+            }
+            try testing.expectEqual(@as(?u64, if (kind == .cancel) null else if (i == 1) 5 else 7), round.usage.input);
+            try testing.expect(round.usage.output == null);
+        }
+    }
+    const tokens: ?u64 = switch (kind) {
+        .twice => 18,
+        .repeated => 11,
+        .save_failure, .cancel => 3,
+        else => null,
+    };
+    try testing.expectEqual(tokens, snap.conversation_tokens);
+}
+
 fn finishChat(l: *Launcher) !void {
     for (0..500) |_| {
         l.applyPendingModelAction();
@@ -197,81 +379,18 @@ fn finishChat(l: *Launcher) !void {
     return error.ChatDidNotFinish;
 }
 
-fn expectTools(tools: []const std.json.Value) !void {
-    try testing.expectEqual(2, tools.len);
-    var search = false;
-    var image = false;
-    for (tools) |item| {
-        const kind = item.object.get("type").?.string;
-        if (std.mem.eql(u8, kind, "web_search")) search = true;
-        if (std.mem.eql(u8, kind, "function")) {
-            try testing.expectEqualStrings("generate_image", item.object.get("name").?.string);
-            image = true;
-        }
-    }
-    try testing.expect(search and image);
-}
-
-fn serveImageOutcomes(listener: *std.Io.net.Server) !void {
-    const text_reply = "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[" ++
-        "{\"type\":\"output_text\",\"text\":\"Text only\"}]}]}";
-    const tool_reply = "{\"status\":\"completed\",\"output\":[{\"type\":\"function_call\"," ++
-        "\"call_id\":\"failed_call\",\"name\":\"generate_image\"," ++
-        "\"arguments\":\"{\\\"prompt\\\":\\\"Paint a dot\\\"}\"}]}";
-    for (0..4) |step| {
+fn serve(listener: *std.Io.net.Server, scenario: *Scenario) !void {
+    const kind = scenario.kind;
+    while (true) {
         const conn = try listener.accept(io);
         defer conn.close(io);
+        const step = scenario.requests;
+        scenario.requests += 1;
+        if (step >= scenario.count()) return error.UnexpectedContinuation;
         var buffer: [16384]u8 = undefined;
         var reader = conn.reader(io, &buffer);
         const r = &reader.interface;
-        const path = if (step == 2) "/v1/images/generations" else "/v1/responses";
-        var request_line: [128]u8 = undefined;
-        const expected = try std.fmt.bufPrint(&request_line, "POST {s} HTTP/1.1\r\n", .{path});
-        try testing.expectEqualStrings(expected, try r.takeDelimiterInclusive('\n'));
-        var n: usize = 0;
-        while (true) {
-            const header = std.mem.trimEnd(u8, try r.takeDelimiterInclusive('\n'), "\r\n");
-            if (header.len == 0) break;
-            if (std.ascii.startsWithIgnoreCase(header, "Content-Length: "))
-                n = try std.fmt.parseInt(usize, header[16..], 10);
-        }
-        const request = try r.take(n);
-        if (step != 2) {
-            const document = try std.json.parseFromSlice(std.json.Value, a, request, .{});
-            defer document.deinit();
-            try expectTools(document.value.object.get("tools").?.array.items);
-            if (step == 3) {
-                const input = document.value.object.get("input").?.array.items;
-                const output = input[input.len - 1].object;
-                try testing.expectEqualStrings("failed_call", output.get("call_id").?.string);
-                try testing.expectEqualStrings(
-                    "Image generation failed; do not retry this call.",
-                    output.get("output").?.string,
-                );
-            }
-        }
-        var output: [4096]u8 = undefined;
-        var writer = conn.writer(io, &output);
-        if (step == 2) {
-            try writer.interface.writeAll("HTTP/1.1 401 Unauthorized\r\n" ++
-                "Content-Length: 0\r\nConnection: close\r\n\r\n");
-        } else {
-            const json = if (step == 1) tool_reply else text_reply;
-            try writer.interface.print("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" ++
-                "Content-Length: {d}\r\nConnection: close\r\n\r\n{s}", .{ json.len, json });
-        }
-        try writer.interface.flush();
-    }
-}
-
-fn serve(listener: *std.Io.net.Server) !void {
-    for (0..3) |step| {
-        const conn = try listener.accept(io);
-        defer conn.close(io);
-        var buffer: [16384]u8 = undefined;
-        var reader = conn.reader(io, &buffer);
-        const r = &reader.interface;
-        try testing.expectEqualStrings(if (step == 1) "POST /v1/images/generations HTTP/1.1\r\n" else "POST /v1/responses HTTP/1.1\r\n", try r.takeDelimiterInclusive('\n'));
+        try testing.expectEqualStrings(if (step % 2 == 1) "POST /v1/images/generations HTTP/1.1\r\n" else "POST /v1/responses HTTP/1.1\r\n", try r.takeDelimiterInclusive('\n'));
         var n: usize = 0;
         while (true) {
             const header = std.mem.trimEnd(u8, try r.takeDelimiterInclusive('\n'), "\r\n");
@@ -282,28 +401,67 @@ fn serve(listener: *std.Io.net.Server) !void {
         const document = try std.json.parseFromSlice(std.json.Value, a, try r.take(n), .{});
         defer document.deinit();
         const body = document.value.object;
-        if (step == 1) {
+        if (step % 2 == 1) {
             try testing.expectEqualStrings("painter", body.get("model").?.string);
-            try testing.expectEqualStrings("A red dot", body.get("prompt").?.string);
+            try testing.expectEqualStrings(if (step == 1) "A red dot" else "A blue dot", body.get("prompt").?.string);
+            try testing.expectEqualStrings("1024x1024", body.get("size").?.string);
+            if (kind == .cancel) {
+                // Hold the socket open until the application has observed cancellation.
+                scenario.in_flight.store(true, .release);
+                try io.sleep(.fromSeconds(15), .awake);
+                return error.ImageNotCancelled;
+            }
         } else {
+            try testing.expectEqualStrings("chat", body.get("model").?.string);
             const input = body.get("input").?.array.items;
+            try testing.expectEqual(step + 1, input.len);
             try testing.expect(std.mem.indexOf(u8, input[0].object.get("content").?.string, "fixture attachment") != null);
-            try expectTools(body.get("tools").?.array.items);
-            if (step == 2) {
-                try testing.expectEqualStrings("call_1", input[2].object.get("call_id").?.string);
-                try testing.expectEqualStrings("Image generated and saved.", input[2].object.get("output").?.string);
+            const tools = (body.get("tools") orelse return error.MissingTools).array.items;
+            if (step == 4 or kind == .disabled) {
+                try testing.expectEqual(1, tools.len);
+                try testing.expectEqualStrings("web_search", tools[0].object.get("type").?.string);
+            } else try outcomes_peer.expectTools(tools);
+            for (0..step / 2) |i| {
+                const id = if (i == 0) "call_1" else "call_2";
+                const call = input[1 + 2 * i].object;
+                const result = input[2 + 2 * i].object;
+                try testing.expectEqualStrings("function_call", call.get("type").?.string);
+                try testing.expectEqualStrings("generate_image", call.get("name").?.string);
+                try testing.expectEqualStrings(id, call.get("call_id").?.string);
+                const args = try std.json.parseFromSlice(std.json.Value, a, call.get("arguments").?.string, .{});
+                defer args.deinit();
+                try testing.expectEqualStrings(if (i == 0) "A red dot" else "A blue dot", args.value.object.get("prompt").?.string);
+                try testing.expectEqualStrings("function_call_output", result.get("type").?.string);
+                try testing.expectEqualStrings(id, result.get("call_id").?.string);
+                try testing.expectEqualStrings("Image generated and saved.", result.get("output").?.string);
             }
         }
-        const json = switch (step) {
-            0 => "{\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"generate_image\",\"arguments\":\"{\\\"prompt\\\":\\\"A red dot\\\"}\"}],\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}",
+        const json: []const u8 = switch (step) {
+            0 => if (kind == .unknown_tool)
+                callReply("call_1", "other_tool", "A red dot", "2", "1")
+            else
+                callReply("call_1", "generate_image", "A red dot", "2", "1"),
             1 => "{\"data\":[{\"b64_json\":\"" ++ png ++ "\"}],\"usage\":{\"input_tokens\":5}}",
-            else => "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Done\",\"annotations\":[{\"type\":\"url_citation\",\"url\":\"https://example.com/source\",\"title\":\"Source\"}]}]}],\"usage\":{\"input_tokens\":4,\"output_tokens\":3}}",
+            2 => switch (kind) {
+                .repeated => callReply("call_1", "generate_image", "A blue dot", "6", "2"),
+                .twice => callReply("call_2", "generate_image", "A blue dot", "6", "2"),
+                else => final_reply,
+            },
+            3 => "{\"data\":[{\"b64_json\":\"" ++ png ++ "\"}],\"usage\":{\"input_tokens\":7}}",
+            else => final_reply,
         };
         var output: [4096]u8 = undefined;
         var writer = conn.writer(io, &output);
         try writer.interface.print("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}", .{ json.len, json });
         try writer.interface.flush();
     }
+}
+
+const final_reply = "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Done\",\"annotations\":[{\"type\":\"url_citation\",\"url\":\"https://example.com/source\",\"title\":\"Source\"}]}]}],\"usage\":{\"input_tokens\":4,\"output_tokens\":3}}";
+
+fn callReply(comptime id: []const u8, comptime name: []const u8, comptime prompt: []const u8, comptime input: []const u8, comptime output: []const u8) []const u8 {
+    return "{\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"call_id\":\"" ++ id ++ "\",\"name\":\"" ++ name ++
+        "\",\"arguments\":\"{\\\"prompt\\\":\\\"" ++ prompt ++ "\\\"}\"}],\"usage\":{\"input_tokens\":" ++ input ++ ",\"output_tokens\":" ++ output ++ "}}";
 }
 
 fn serveCatalog(listener: *std.Io.net.Server, success: bool) !void {
